@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MyPomodoro</title>
+    <link rel="stylesheet" href="styles/main.css">
+    <link rel="stylesheet" href="styles/timer.css">
+    <link rel="stylesheet" href="styles/profiles.css">
+    <link rel="stylesheet" href="styles/stats.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body class="dark">
+    <div id="app">
+        <header>
+            <h1>MyPomodoro</h1>
+            <button id="theme-toggle" class="icon-btn">🌙</button>
+        </header>
+
+        <nav id="nav-tabs">
+            <button class="tab active" data-view="timer">Timer</button>
+            <button class="tab" data-view="profiles">Perfiles</button>
+            <button class="tab" data-view="stats">Estadísticas</button>
+            <button class="tab" data-view="settings">Ajustes</button>
+        </nav>
+
+        <!-- Timer View -->
+        <div id="view-timer" class="view active">
+            <div class="timer-display">
+                <div class="phase-label" id="phase-label">Listo</div>
+                <div class="timer-circle">
+                    <svg class="progress-ring" width="280" height="280">
+                        <circle class="progress-ring-bg" cx="140" cy="140" r="130" stroke-width="8" fill="none" />
+                        <circle class="progress-ring-fill" cx="140" cy="140" r="130" stroke-width="8" fill="none" />
+                    </svg>
+                    <div class="timer-text" id="timer-text">25:00</div>
+                </div>
+                <div class="cycle-dots" id="cycle-dots"></div>
+                <div class="profile-badge" id="profile-badge">Clásico</div>
+            </div>
+            <div class="timer-controls">
+                <input type="text" id="label-input" placeholder="Etiqueta (opcional)" class="label-input" />
+                <div class="control-buttons">
+                    <button id="btn-start" class="btn btn-primary">Iniciar</button>
+                    <button id="btn-pause" class="btn btn-secondary" disabled>Pausar</button>
+                    <button id="btn-skip" class="btn btn-secondary" disabled>Saltar</button>
+                    <button id="btn-stop" class="btn btn-danger" disabled>Detener</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Profiles View -->
+        <div id="view-profiles" class="view">
+            <div class="profiles-header">
+                <h2>Perfiles</h2>
+                <button id="btn-new-profile" class="btn btn-primary">+ Nuevo</button>
+            </div>
+            <div id="profiles-list" class="profiles-list"></div>
+            <div id="profile-editor" class="profile-editor hidden">
+                <h3 id="editor-title">Nuevo Perfil</h3>
+                <input type="hidden" id="profile-id">
+                <label>Nombre</label>
+                <input type="text" id="profile-name" class="input">
+                <label>Minutos de trabajo</label>
+                <input type="number" id="profile-work" class="input" min="1" max="180">
+                <label>Descanso corto (min)</label>
+                <input type="number" id="profile-short-break" class="input" min="1" max="60">
+                <label>Descanso largo (min)</label>
+                <input type="number" id="profile-long-break" class="input" min="1" max="120">
+                <label>Ciclos hasta descanso largo</label>
+                <input type="number" id="profile-cycles" class="input" min="1" max="10">
+                <div class="editor-buttons">
+                    <button id="btn-save-profile" class="btn btn-primary">Guardar</button>
+                    <button id="btn-cancel-profile" class="btn btn-secondary">Cancelar</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Stats View -->
+        <div id="view-stats" class="view">
+            <div class="stats-header">
+                <h2>Estadísticas</h2>
+                <div class="date-range">
+                    <input type="date" id="stats-from" class="input">
+                    <span>—</span>
+                    <input type="date" id="stats-to" class="input">
+                    <button id="btn-refresh-stats" class="btn btn-secondary">Actualizar</button>
+                    <button id="btn-export-csv" class="btn btn-secondary">Exportar CSV</button>
+                </div>
+            </div>
+            <div class="stats-summary">
+                <div class="stat-card">
+                    <div class="stat-value" id="stat-pomodoros">0</div>
+                    <div class="stat-label">Pomodoros</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="stat-focus-time">0h</div>
+                    <div class="stat-label">Tiempo de enfoque</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="stat-streak">0</div>
+                    <div class="stat-label">Racha (días)</div>
+                </div>
+            </div>
+            <div class="charts">
+                <div class="chart-container">
+                    <h3>Pomodoros por día</h3>
+                    <canvas id="chart-by-day"></canvas>
+                </div>
+                <div class="chart-container">
+                    <h3>Tiempo por etiqueta</h3>
+                    <canvas id="chart-by-label"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Settings View -->
+        <div id="view-settings" class="view">
+            <h2>Ajustes</h2>
+            <div class="settings-group">
+                <h3>Discord</h3>
+                <label>Application ID</label>
+                <input type="text" id="setting-discord-app-id" class="input" placeholder="Discord Application ID">
+                <label>Token de usuario</label>
+                <input type="password" id="setting-discord-token" class="input" placeholder="Discord user token">
+                <div class="settings-buttons">
+                    <button id="btn-test-rpc" class="btn btn-secondary">Probar Rich Presence</button>
+                    <button id="btn-test-dnd" class="btn btn-secondary">Probar No Molestar</button>
+                </div>
+            </div>
+            <div class="settings-group">
+                <h3>Notificaciones</h3>
+                <label class="checkbox-label">
+                    <input type="checkbox" id="setting-sound"> Sonidos al cambiar de fase
+                </label>
+                <label class="checkbox-label">
+                    <input type="checkbox" id="setting-notifications"> Notificaciones del sistema
+                </label>
+            </div>
+            <div class="settings-group">
+                <h3>Apariencia</h3>
+                <label>Tema</label>
+                <select id="setting-theme" class="input">
+                    <option value="dark">Oscuro</option>
+                    <option value="light">Claro</option>
+                </select>
+            </div>
+            <div class="settings-group">
+                <h3>Comportamiento</h3>
+                <label class="checkbox-label">
+                    <input type="checkbox" id="setting-minimize-tray"> Minimizar a la bandeja al cerrar
+                </label>
+            </div>
+            <button id="btn-save-settings" class="btn btn-primary">Guardar ajustes</button>
+        </div>
+    </div>
+
+    <script src="js/app.js"></script>
+    <script src="js/timer.js"></script>
+    <script src="js/profiles.js"></script>
+    <script src="js/stats.js"></script>
+    <script src="js/settings.js"></script>
+</body>
+</html>

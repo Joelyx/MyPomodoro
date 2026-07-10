@@ -1,0 +1,106 @@
+const { invoke } = window.__TAURI__.core;
+
+let chartByDay = null;
+let chartByLabel = null;
+
+async function loadStats() {
+    const today = new Date();
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(today.getDate() - 30);
+
+    const from = thirtyDaysAgo.toISOString().split('T')[0] + 'T00:00:00';
+    const to = today.toISOString().split('T')[0] + 'T23:59:59';
+
+    document.getElementById('stats-from').value = thirtyDaysAgo.toISOString().split('T')[0];
+    document.getElementById('stats-to').value = today.toISOString().split('T')[0];
+
+    await refreshStats(from, to);
+}
+
+async function refreshStats(from, to) {
+    if (!from) {
+        from = document.getElementById('stats-from').value + 'T00:00:00';
+        to = document.getElementById('stats-to').value + 'T23:59:59';
+    }
+
+    const stats = await invoke('get_stats', { from, to });
+
+    document.getElementById('stat-pomodoros').textContent = stats.completed_pomodoros;
+    const hours = (stats.total_focus_seconds / 3600).toFixed(1);
+    document.getElementById('stat-focus-time').textContent = `${hours}h`;
+
+    const days = Object.keys(stats.by_day).sort();
+    let streak = 0;
+    const todayStr = new Date().toISOString().split('T')[0];
+    let checkDay = todayStr;
+    for (let i = 0; i < days.length; i++) {
+        if (stats.by_day[checkDay] && stats.by_day[checkDay] > 0) {
+            streak++;
+            const d = new Date(checkDay);
+            d.setDate(d.getDate() - 1);
+            checkDay = d.toISOString().split('T')[0];
+        } else {
+            break;
+        }
+    }
+    document.getElementById('stat-streak').textContent = streak;
+
+    const dayLabels = Object.keys(stats.by_day).sort();
+    const dayData = dayLabels.map(d => stats.by_day[d]);
+
+    if (chartByDay) chartByDay.destroy();
+    chartByDay = new Chart(document.getElementById('chart-by-day'), {
+        type: 'bar',
+        data: {
+            labels: dayLabels.map(d => d.split('-').slice(1).join('/')),
+            datasets: [{
+                label: 'Pomodoros',
+                data: dayData,
+                backgroundColor: '#e94560',
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: { legend: { display: false } },
+            scales: {
+                y: { beginAtZero: true, ticks: { precision: 0 } }
+            }
+        }
+    });
+
+    const labelLabels = Object.keys(stats.by_label);
+    const labelData = labelLabels.map(l => (stats.by_label[l] / 3600).toFixed(1));
+
+    if (chartByLabel) chartByLabel.destroy();
+    chartByLabel = new Chart(document.getElementById('chart-by-label'), {
+        type: 'pie',
+        data: {
+            labels: labelLabels,
+            datasets: [{
+                data: labelData,
+                backgroundColor: ['#e94560', '#4ecca3', '#f0a500', '#7b2cbf', '#3a86ff', '#ff006e'],
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: { legend: { position: 'bottom' } }
+        }
+    });
+}
+
+document.getElementById('btn-refresh-stats').addEventListener('click', () => refreshStats());
+
+document.getElementById('btn-export-csv').addEventListener('click', async () => {
+    const from = document.getElementById('stats-from').value + 'T00:00:00';
+    const to = document.getElementById('stats-to').value + 'T23:59:59';
+    const csv = await invoke('export_csv', { from, to });
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mypomodoro-stats.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+});
+
+window.loadStats = loadStats;

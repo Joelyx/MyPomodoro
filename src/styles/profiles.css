@@ -1,0 +1,69 @@
+.profiles-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+}
+
+.profiles-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.profile-card {
+    background-color: var(--bg-card);
+    border-radius: 12px;
+    padding: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border: 2px solid transparent;
+    transition: border-color 0.2s;
+}
+
+.profile-card.active {
+    border-color: var(--accent);
+}
+
+.profile-card-info {
+    flex: 1;
+}
+
+.profile-card-name {
+    font-size: 1rem;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.profile-card-details {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.profile-card-actions {
+    display: flex;
+    gap: 4px;
+}
+
+.profile-card-actions .icon-btn {
+    font-size: 0.9rem;
+    padding: 4px 8px;
+}
+
+.profile-editor {
+    background-color: var(--bg-card);
+    border-radius: 12px;
+    padding: 16px;
+    margin-top: 16px;
+}
+
+.editor-buttons {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.editor-buttons .btn {
+    flex: 1;
+}
