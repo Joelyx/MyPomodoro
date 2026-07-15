@@ -122,6 +122,16 @@ function updateTimerDisplay(payload) {
     };
     phaseLabel.textContent = phaseMap[payload.phase] || payload.phase;
 
+    // Mirror the time into the window title for taskbar / window-switcher
+    // awareness, but only when the title isn't being flashed by the
+    // alert loop.
+    if (!titleFlashActive) {
+        const shortPhase = (phaseMap[payload.phase] || payload.phase).split(' ')[0];
+        document.title = payload.seconds_left > 0
+            ? `${formatTime(payload.seconds_left)} — ${shortPhase} · MyPomodoro`
+            : 'MyPomodoro';
+    }
+
     const timerDisplay = document.querySelector('.timer-display');
     if (payload.phase === 'Working') {
         timerDisplay.classList.remove('phase-break');
@@ -295,6 +305,12 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error('[timer] timer_state_changed fetch failed:', e);
         }
     }).catch(e => console.error('[timer] listen timer_state_changed failed:', e));
+
+    // Backend asks us to play the phase-done chime; uses Web Audio so it
+    // works on every platform (Linux, macOS, Windows).
+    window.tauriListen('play_sound', () => {
+        playBellSound();
+    }).catch(e => console.error('[timer] listen play_sound failed:', e));
 
     window.tauriListen('cycle_complete', (event) => {
         console.log(`Ciclo ${event.payload.cycle}/${event.payload.total_cycles} completado`);

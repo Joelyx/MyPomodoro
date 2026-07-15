@@ -110,7 +110,9 @@ fn handle_phase_complete(app: &AppHandle, state: &mut TimerState) {
         crate::notifications::send_notification(title, body);
     }
     if sound_enabled {
-        crate::notifications::play_sound();
+        // The actual audio is played by the frontend via the Web Audio API
+        // (cross-platform). Backend emits an event so the UI can play it.
+        app.emit("play_sound", serde_json::json!({"kind": "phase_done"})).ok();
     }
 
     // Update Discord

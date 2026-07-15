@@ -90,8 +90,40 @@ async function refreshStats(from, to) {
     }
 }
 
+function applyPreset(range) {
+    const today = new Date();
+    const fromEl = document.getElementById('stats-from');
+    const toEl = document.getElementById('stats-to');
+    const fmt = (d) => d.toISOString().split('T')[0];
+    let from, to;
+    switch (range) {
+        case 'today':
+            from = to = fmt(today);
+            break;
+        case 'week':
+            from = fmt(new Date(today.getTime() - 6 * 86400000));
+            to = fmt(today);
+            break;
+        case 'month':
+            from = fmt(new Date(today.getTime() - 29 * 86400000));
+            to = fmt(today);
+            break;
+        case 'all':
+            from = '1970-01-01';
+            to = fmt(today);
+            break;
+    }
+    fromEl.value = from;
+    toEl.value = to;
+    refreshStats(from + 'T00:00:00', to + 'T23:59:59');
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btn-refresh-stats').addEventListener('click', () => refreshStats());
+
+    document.querySelectorAll('.btn-preset').forEach(btn => {
+        btn.addEventListener('click', () => applyPreset(btn.dataset.range));
+    });
 
     document.getElementById('btn-export-csv').addEventListener('click', async () => {
         const from = document.getElementById('stats-from').value + 'T00:00:00';
