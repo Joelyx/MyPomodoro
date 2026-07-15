@@ -59,4 +59,8 @@ impl RpcManager {
             }
         }
     }
+
+    pub fn is_connected(&self) -> bool {
+        self.client.is_some()
+    }
 }

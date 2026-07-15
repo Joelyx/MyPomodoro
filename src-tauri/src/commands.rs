@@ -46,6 +46,19 @@ pub fn start_timer(
     drop(conn);
 
     if !app_id.is_empty() {
+        // Reuse existing connection if present
+        if let Some(existing) = app.try_state::<Mutex<RpcManager>>() {
+            if let Ok(mut rpc) = existing.lock() {
+                if !rpc.is_connected() {
+                    let _ = rpc.connect();
+                }
+                if rpc.is_connected() {
+                    let end_ts = chrono::Utc::now().timestamp() + (s.phase_duration_secs as i64);
+                    let _ = rpc.update_activity("Trabajando", "Pomodoro en curso", Some(end_ts));
+                }
+                return Ok(());
+            }
+        }
         let mut rpc = RpcManager::new(&app_id);
         if rpc.connect().is_ok() {
             let end_ts = chrono::Utc::now().timestamp() + (s.phase_duration_secs as i64);
@@ -55,6 +68,13 @@ pub fn start_timer(
     }
 
     if !token.is_empty() {
+        // Reuse existing dnd connection
+        if let Some(existing) = app.try_state::<Mutex<DndManager>>() {
+            if let Ok(dnd) = existing.lock() {
+                let _ = dnd.set_dnd();
+                return Ok(());
+            }
+        }
         let mut dnd = DndManager::new(&token);
         if dnd.save_current_status().is_ok() {
             let _ = dnd.set_dnd();
@@ -150,7 +170,7 @@ pub fn stop_timer(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> R
     s.current_cycle = 0;
     s.start_instant = None;
 
-    // Restore Discord
+    // Restore + disconnect Discord
     if let Some(rpc_state) = app.try_state::<Mutex<RpcManager>>() {
         let rpc = rpc_state.lock().map_err(|e| e.to_string())?;
         let _ = rpc.clear_activity();
@@ -158,6 +178,12 @@ pub fn stop_timer(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> R
     if let Some(dnd_state) = app.try_state::<Mutex<DndManager>>() {
         let dnd = dnd_state.lock().map_err(|e| e.to_string())?;
         let _ = dnd.restore_status();
+    }
+    // Disconnect RPC to avoid leaking IPC connections on repeated start/stop
+    if let Some(rpc_state) = app.try_state::<Mutex<RpcManager>>() {
+        if let Ok(mut rpc) = rpc_state.lock() {
+            rpc.disconnect();
+        }
     }
 
     app.emit("timer_finished", serde_json::json!({"completed_cycles": completed})).map_err(|e| e.to_string())?;
