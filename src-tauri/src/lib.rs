@@ -26,8 +26,12 @@ pub fn run() {
             ));
             app.manage(timer_state.clone());
 
+            // Wake signal so the timer thread doesn't busy-poll every second
+            let wake = timer::new_wake_signal();
+            app.manage(wake.clone());
+
             // Start timer thread
-            timer::start_timer_thread(app.handle().clone(), timer_state);
+            timer::start_timer_thread(app.handle().clone(), timer_state, wake);
 
             // Initialize tray (skip on systems without tray support)
             let tray_created = tray::create_tray(app).is_ok();

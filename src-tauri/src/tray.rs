@@ -60,6 +60,10 @@ pub fn create_tray(app: &tauri::App) -> tauri::Result<()> {
                     s.awaiting_focus = false;
                     drop(s);
 
+                    if let Some(wake) = app.try_state::<crate::timer::WakeSignal>() {
+                        crate::timer::notify(&wake);
+                    }
+
                     // Emit so UI updates
                     app.emit("timer_state_changed", serde_json::json!({})).ok();
                     crate::tray::update_tray_icon(app, "Working");
@@ -73,6 +77,10 @@ pub fn create_tray(app: &tauri::App) -> tauri::Result<()> {
                     s.is_running = false;
                     drop(s);
 
+                    if let Some(wake) = app.try_state::<crate::timer::WakeSignal>() {
+                        crate::timer::notify(&wake);
+                    }
+
                     app.emit("timer_state_changed", serde_json::json!({})).ok();
                 }
                 "skip" => {
@@ -84,6 +92,10 @@ pub fn create_tray(app: &tauri::App) -> tauri::Result<()> {
                     let prev = s.advance_phase();
                     let next = s.phase.clone();
                     drop(s);
+
+                    if let Some(wake) = app.try_state::<crate::timer::WakeSignal>() {
+                        crate::timer::notify(&wake);
+                    }
 
                     let payload = serde_json::json!({
                         "new_phase": next.to_string(),

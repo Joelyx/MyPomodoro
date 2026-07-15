@@ -40,6 +40,13 @@ pub fn start_timer(
     s.is_running = true;
     s.awaiting_focus = false;
     s.start_instant = Some(std::time::Instant::now());
+    let phase_duration = s.phase_duration_secs;
+    drop(s);
+
+    // Wake the timer thread so it doesn't wait up to 1s to start ticking
+    if let Some(wake) = app.try_state::<crate::timer::WakeSignal>() {
+        crate::timer::notify(&wake);
+    }
 
     // Discord integration
     let conn = db.lock().map_err(|e| e.to_string())?;
@@ -55,7 +62,7 @@ pub fn start_timer(
                     let _ = rpc.connect();
                 }
                 if rpc.is_connected() {
-                    let end_ts = chrono::Utc::now().timestamp() + (s.phase_duration_secs as i64);
+                    let end_ts = chrono::Utc::now().timestamp() + (phase_duration as i64);
                     let _ = rpc.update_activity("Trabajando", "Pomodoro en curso", Some(end_ts));
                 }
                 return Ok(());
@@ -63,7 +70,7 @@ pub fn start_timer(
         }
         let mut rpc = RpcManager::new(&app_id);
         if rpc.connect().is_ok() {
-            let end_ts = chrono::Utc::now().timestamp() + (s.phase_duration_secs as i64);
+            let end_ts = chrono::Utc::now().timestamp() + (phase_duration as i64);
             let _ = rpc.update_activity("Trabajando", "Pomodoro en curso", Some(end_ts));
         }
         app.manage(Mutex::new(rpc));
@@ -88,9 +95,13 @@ pub fn start_timer(
 }
 
 #[tauri::command]
-pub fn pause_timer(state: State<'_, Arc<Mutex<TimerState>>>) -> Result<(), String> {
+pub fn pause_timer(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> Result<(), String> {
     let mut s = state.lock().map_err(|e| e.to_string())?;
     s.is_running = false;
+    drop(s);
+    if let Some(wake) = app.try_state::<crate::timer::WakeSignal>() {
+        crate::timer::notify(&wake);
+    }
     Ok(())
 }
 
@@ -115,6 +126,32 @@ pub fn skip_phase(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> R
     s.is_running = true;
 
     // Save partial work session to DB if skipping a work phase
+    let skip_to_idle = s.phase == Phase::Idle;
+    if skip_to_idle {
+        s.is_running = false;
+    }
+    let completed = s.current_cycle;
+    let new_phase_str = s.phase.to_string();
+    let prev_str = prev.to_string();
+    let total_cycles = s.total_cycles;
+    drop(s);
+    if let Some(wake) = app.try_state::<crate::timer::WakeSignal>() {
+        crate::timer::notify(&wake);
+    }
+
+    if skip_to_idle {
+        app.emit("phase_change", serde_json::json!({
+            "new_phase": new_phase_str,
+            "previous_phase": prev_str,
+            "cycle": completed,
+            "total_cycles": total_cycles,
+        })).map_err(|e| e.to_string())?;
+        app.emit("timer_finished", serde_json::json!({
+            "completed_cycles": completed,
+        })).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
     if prev == Phase::Working {
         if let Some(db_mutex) = app.try_state::<std::sync::Mutex<rusqlite::Connection>>() {
             if let Ok(conn) = db_mutex.lock() {
@@ -133,27 +170,11 @@ pub fn skip_phase(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> R
         }
     }
 
-    // If skipping to Idle (after LongBreak), stop the timer
-    if s.phase == Phase::Idle {
-        s.is_running = false;
-        let completed = s.current_cycle;
-        app.emit("phase_change", serde_json::json!({
-            "new_phase": s.phase.to_string(),
-            "previous_phase": prev.to_string(),
-            "cycle": s.current_cycle,
-            "total_cycles": s.total_cycles,
-        })).map_err(|e| e.to_string())?;
-        app.emit("timer_finished", serde_json::json!({
-            "completed_cycles": completed,
-        })).map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-
     app.emit("phase_change", serde_json::json!({
-        "new_phase": s.phase.to_string(),
-        "previous_phase": prev.to_string(),
-        "cycle": s.current_cycle,
-        "total_cycles": s.total_cycles,
+        "new_phase": new_phase_str,
+        "previous_phase": prev_str,
+        "cycle": completed,
+        "total_cycles": total_cycles,
     })).map_err(|e| e.to_string())?;
 
     Ok(())
@@ -184,6 +205,12 @@ pub fn stop_timer(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> R
         if let Ok(mut rpc) = rpc_state.lock() {
             rpc.disconnect();
         }
+    }
+    drop(s);
+
+    // Wake the timer thread so it stops ticking immediately
+    if let Some(wake) = app.try_state::<crate::timer::WakeSignal>() {
+        crate::timer::notify(&wake);
     }
 
     app.emit("timer_finished", serde_json::json!({"completed_cycles": completed})).map_err(|e| e.to_string())?;
