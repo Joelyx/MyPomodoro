@@ -5,6 +5,11 @@ pub mod settings;
 use rusqlite::Connection;
 use std::path::Path;
 
+/// Bump this whenever the schema changes. The migration block below is
+/// run sequentially on every startup; each migration must be idempotent
+/// (safe to run on a DB that already has the change applied).
+pub const CURRENT_SCHEMA_VERSION: i64 = 1;
+
 pub fn init_database(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch(
@@ -31,6 +36,9 @@ pub fn init_database(path: &Path) -> rusqlite::Result<Connection> {
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS schema_version (
+            version INTEGER PRIMARY KEY
         );"
     )?;
 
@@ -57,10 +65,6 @@ pub fn init_database(path: &Path) -> rusqlite::Result<Connection> {
         [],
     )?;
     conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('discord_token', '')",
-        [],
-    )?;
-    conn.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('sound_enabled', 'true')",
         [],
     )?;
@@ -76,6 +80,21 @@ pub fn init_database(path: &Path) -> rusqlite::Result<Connection> {
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('minimize_to_tray', 'true')",
         [],
     )?;
+
+    // Run schema migrations. Each step is a no-op on a DB that already
+    // applied it, so it's safe to invoke on every startup.
+    let current: i64 = conn
+        .query_row("SELECT version FROM schema_version LIMIT 1", [], |row| row.get(0))
+        .unwrap_or(0);
+
+    if current < 1 {
+        // Initial migration: introduce schema_version and remove the plaintext
+        // discord_token row (it now lives in the OS keyring).
+        conn.execute("DELETE FROM settings WHERE key = 'discord_token'", [])?;
+        conn.execute("INSERT OR REPLACE INTO schema_version (version) VALUES (1)", [])?;
+    }
+
+    // Future migrations: `if current < 2 { ... }`
 
     Ok(conn)
 }
