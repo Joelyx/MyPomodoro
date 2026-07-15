@@ -1,5 +1,21 @@
 let chartByDay = null;
 let chartByLabel = null;
+let chartLoadPromise = null;
+
+// Chart.js is ~200KB and only needed for the stats view. Load it the
+// first time refreshStats runs, then reuse the promise.
+function ensureChartJsLoaded() {
+    if (typeof window.Chart !== 'undefined') return Promise.resolve();
+    if (chartLoadPromise) return chartLoadPromise;
+    chartLoadPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'js/chart.umd.min.js';
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('Failed to load Chart.js'));
+        document.head.appendChild(script);
+    });
+    return chartLoadPromise;
+}
 
 async function loadStats() {
     const today = new Date();
@@ -19,6 +35,13 @@ async function refreshStats(from, to) {
     if (!from) {
         from = document.getElementById('stats-from').value + 'T00:00:00';
         to = document.getElementById('stats-to').value + 'T23:59:59';
+    }
+
+    try {
+        await ensureChartJsLoaded();
+    } catch (e) {
+        console.error('[stats] Chart.js load failed:', e);
+        return;
     }
 
     try {

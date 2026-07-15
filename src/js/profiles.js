@@ -39,7 +39,17 @@ async function loadProfiles() {
                 activateBtn.textContent = '✓';
                 actions.appendChild(activateBtn);
             }
-            if (!profile.is_predefined) {
+            // Predefined profiles can only be duplicated (cloned as a
+            // custom profile the user can edit freely).
+            if (profile.is_predefined) {
+                const dupBtn = document.createElement('button');
+                dupBtn.className = 'icon-btn';
+                dupBtn.dataset.action = 'duplicate';
+                dupBtn.dataset.id = String(profile.id);
+                dupBtn.textContent = '⎘';
+                dupBtn.title = 'Duplicar como perfil personalizado';
+                actions.appendChild(dupBtn);
+            } else {
                 const editBtn = document.createElement('button');
                 editBtn.className = 'icon-btn';
                 editBtn.dataset.action = 'edit';
@@ -74,6 +84,19 @@ async function loadProfiles() {
                         const profiles = await window.tauriInvoke('get_profiles');
                         const profile = profiles.find(p => p.id === id);
                         if (profile) showEditor(profile);
+                    } else if (action === 'duplicate') {
+                        const profiles = await window.tauriInvoke('get_profiles');
+                        const src = profiles.find(p => p.id === id);
+                        if (src) showEditor({
+                            id: null,
+                            name: `${src.name} (copia)`,
+                            work_minutes: src.work_minutes,
+                            short_break_minutes: src.short_break_minutes,
+                            long_break_minutes: src.long_break_minutes,
+                            cycles_until_long_break: src.cycles_until_long_break,
+                            is_predefined: false,
+                            is_active: false,
+                        });
                     } else if (action === 'delete') {
                         const profileName = btn.closest('.profile-card')
                             ?.querySelector('.profile-card-name')?.textContent || '';
