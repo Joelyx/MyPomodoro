@@ -30,7 +30,7 @@ pub fn start_timer_thread(app: AppHandle, state: Arc<Mutex<TimerState>>) {
             let payload = serde_json::json!({
                 "seconds_left": s.seconds_left,
                 "total_seconds": s.phase_duration_secs,
-                "phase": format!("{:?}", s.phase),
+                "phase": s.phase.to_string(),
                 "cycle": s.current_cycle,
                 "total_cycles": s.total_cycles,
             });
@@ -117,12 +117,12 @@ fn handle_phase_complete(app: &AppHandle, state: &mut TimerState) {
     update_discord_on_phase(app, &next_phase, state.phase_duration_secs);
 
     // Update tray icon
-    crate::tray::update_tray_icon(app, &format!("{:?}", next_phase));
+    crate::tray::update_tray_icon(app, &next_phase.to_string());
 
     // Emit events
     let phase_payload = serde_json::json!({
-        "new_phase": format!("{:?}", next_phase),
-        "previous_phase": format!("{:?}", prev_phase),
+        "new_phase": next_phase.to_string(),
+        "previous_phase": prev_phase.to_string(),
         "cycle": state.current_cycle,
         "total_cycles": state.total_cycles,
         "awaiting_focus": state.awaiting_focus,
@@ -171,14 +171,10 @@ fn update_discord_on_phase(app: &AppHandle, phase: &Phase, duration_secs: u64) {
             if !app_id.is_empty() {
                 if let Some(rpc_state) = app.try_state::<std::sync::Mutex<crate::discord::rpc::RpcManager>>() {
                     if let Ok(rpc) = rpc_state.lock() {
-                        let (state_str, details) = match phase {
-                            Phase::Working => ("Trabajando", "Pomodoro en curso"),
-                            Phase::ShortBreak => ("Descanso corto", "En descanso"),
-                            Phase::LongBreak => ("Descanso largo", "En descanso"),
-                            _ => return,
-                        };
-                        let end_ts = chrono::Utc::now().timestamp() + (duration_secs as i64);
-                        let _ = rpc.update_activity(state_str, details, Some(end_ts));
+                        if let Some((state_str, details)) = crate::discord::presence::activity_for_phase(phase) {
+                            let end_ts = chrono::Utc::now().timestamp() + (duration_secs as i64);
+                            let _ = rpc.update_activity(state_str, details, Some(end_ts));
+                        }
                     }
                 }
             }

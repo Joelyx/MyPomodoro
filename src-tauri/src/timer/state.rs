@@ -1,5 +1,6 @@
 use std::time::Instant;
 use serde::{Serialize, Deserialize};
+use std::fmt;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum Phase {
@@ -8,6 +9,21 @@ pub enum Phase {
     ShortBreak,
     LongBreak,
     Paused,
+}
+
+impl fmt::Display for Phase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Explicit Display so renaming a variant is a compile error at the
+        // event-emission sites, not a silent frontend breakage.
+        let s = match self {
+            Phase::Idle => "Idle",
+            Phase::Working => "Working",
+            Phase::ShortBreak => "ShortBreak",
+            Phase::LongBreak => "LongBreak",
+            Phase::Paused => "Paused",
+        };
+        f.write_str(s)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +88,32 @@ impl TimerState {
             Phase::Idle => 0,
             Phase::Paused => 0,
         }
+    }
+
+    /// Move to the next phase in one place, incrementing the cycle counter
+    /// when leaving a Working phase. Returns the previous phase so callers
+    /// can decide whether to persist a session / fire events.
+    pub fn advance_phase(&mut self) -> Phase {
+        let prev = self.phase.clone();
+        let next = self.next_phase();
+        if prev == Phase::Working {
+            self.current_cycle += 1;
+        }
+        self.phase = next.clone();
+        self.phase_duration_secs = self.get_phase_duration(&next);
+        self.start_instant = Some(Instant::now());
+        self.seconds_left = self.phase_duration_secs as i64;
+        prev
+    }
+
+    /// Apply a profile's durations/cycles in one place. Used by both the
+    /// start_timer command and the tray "start" handler.
+    pub fn apply_profile(&mut self, work_minutes: i64, short_break_minutes: i64, long_break_minutes: i64, cycles: i64, name: Option<String>) {
+        self.work_secs = (work_minutes.max(0) as u64) * 60;
+        self.short_break_secs = (short_break_minutes.max(0) as u64) * 60;
+        self.long_break_secs = (long_break_minutes.max(0) as u64) * 60;
+        self.total_cycles = cycles.max(1);
+        self.profile_name = name;
     }
 }
 

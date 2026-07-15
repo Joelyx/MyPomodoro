@@ -19,11 +19,13 @@ pub fn start_timer(
     if s.phase == Phase::Idle {
         let conn = db.lock().map_err(|e| e.to_string())?;
         if let Some(profile) = profiles::get_active_profile(&conn).map_err(|e| e.to_string())? {
-            s.work_secs = (profile.work_minutes * 60) as u64;
-            s.short_break_secs = (profile.short_break_minutes * 60) as u64;
-            s.long_break_secs = (profile.long_break_minutes * 60) as u64;
-            s.total_cycles = profile.cycles_until_long_break;
-            s.profile_name = Some(profile.name);
+            s.apply_profile(
+                profile.work_minutes,
+                profile.short_break_minutes,
+                profile.long_break_minutes,
+                profile.cycles_until_long_break,
+                Some(profile.name),
+            );
         }
         s.phase = Phase::Working;
         s.current_cycle = 0;
@@ -95,8 +97,6 @@ pub fn pause_timer(state: State<'_, Arc<Mutex<TimerState>>>) -> Result<(), Strin
 #[tauri::command]
 pub fn skip_phase(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> Result<(), String> {
     let mut s = state.lock().map_err(|e| e.to_string())?;
-    let next = s.next_phase();
-    let prev = s.phase.clone();
     let now = chrono::Utc::now();
     let elapsed_secs = s.start_instant
         .map(|inst| inst.elapsed().as_secs())
@@ -105,6 +105,14 @@ pub fn skip_phase(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> R
     let start_time = (now - chrono::Duration::seconds(actual_duration as i64))
         .format("%Y-%m-%dT%H:%M:%S").to_string();
     let end_time = now.format("%Y-%m-%dT%H:%M:%S").to_string();
+
+    // Snapshot the partial session data before advance_phase mutates the state
+    let partial_label = s.label.clone();
+    let partial_profile = s.profile_name.clone();
+
+    let prev = s.advance_phase();
+    s.awaiting_focus = false;
+    s.is_running = true;
 
     // Save partial work session to DB if skipping a work phase
     if prev == Phase::Working {
@@ -117,29 +125,21 @@ pub fn skip_phase(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> R
                     duration_seconds: actual_duration as i64,
                     session_type: "work".to_string(),
                     completed: false,
-                    label: s.label.clone(),
-                    profile_name: s.profile_name.clone(),
+                    label: partial_label,
+                    profile_name: partial_profile,
                 };
                 let _ = crate::storage::sessions::insert_session(&conn, &session);
             }
         }
-        s.current_cycle += 1;
     }
 
-    s.phase = next.clone();
-    s.phase_duration_secs = s.get_phase_duration(&next);
-    s.start_instant = Some(std::time::Instant::now());
-    s.seconds_left = s.phase_duration_secs as i64;
-    s.awaiting_focus = false;
-    s.is_running = true;
-
     // If skipping to Idle (after LongBreak), stop the timer
-    if next == Phase::Idle {
+    if s.phase == Phase::Idle {
         s.is_running = false;
         let completed = s.current_cycle;
         app.emit("phase_change", serde_json::json!({
-            "new_phase": format!("{:?}", next),
-            "previous_phase": format!("{:?}", prev),
+            "new_phase": s.phase.to_string(),
+            "previous_phase": prev.to_string(),
             "cycle": s.current_cycle,
             "total_cycles": s.total_cycles,
         })).map_err(|e| e.to_string())?;
@@ -150,8 +150,8 @@ pub fn skip_phase(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> R
     }
 
     app.emit("phase_change", serde_json::json!({
-        "new_phase": format!("{:?}", next),
-        "previous_phase": format!("{:?}", prev),
+        "new_phase": s.phase.to_string(),
+        "previous_phase": prev.to_string(),
         "cycle": s.current_cycle,
         "total_cycles": s.total_cycles,
     })).map_err(|e| e.to_string())?;
@@ -223,14 +223,10 @@ pub fn acknowledge_phase(
     if !app_id.is_empty() {
         if let Some(rpc_state) = app.try_state::<Mutex<RpcManager>>() {
             if let Ok(rpc) = rpc_state.lock() {
-                let (state_str, details) = match s.phase {
-                    Phase::Working => ("Trabajando", "Pomodoro en curso"),
-                    Phase::ShortBreak => ("Descanso corto", "En descanso"),
-                    Phase::LongBreak => ("Descanso largo", "En descanso"),
-                    _ => return Ok(()),
-                };
-                let end_ts = chrono::Utc::now().timestamp() + (s.phase_duration_secs as i64);
-                let _ = rpc.update_activity(state_str, details, Some(end_ts));
+                if let Some((state_str, details)) = crate::discord::presence::activity_for_phase(&s.phase) {
+                    let end_ts = chrono::Utc::now().timestamp() + (s.phase_duration_secs as i64);
+                    let _ = rpc.update_activity(state_str, details, Some(end_ts));
+                }
             }
         }
     }
@@ -239,7 +235,7 @@ pub fn acknowledge_phase(
     let payload = serde_json::json!({
         "seconds_left": s.seconds_left,
         "total_seconds": s.phase_duration_secs,
-        "phase": format!("{:?}", s.phase),
+        "phase": s.phase.to_string(),
         "cycle": s.current_cycle,
         "total_cycles": s.total_cycles,
     });

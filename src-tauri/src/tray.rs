@@ -38,11 +38,13 @@ pub fn create_tray(app: &tauri::App) -> tauri::Result<()> {
                         if let Some(db) = app.try_state::<std::sync::Mutex<rusqlite::Connection>>() {
                             if let Ok(conn) = db.lock() {
                                 if let Ok(Some(profile)) = crate::storage::profiles::get_active_profile(&conn) {
-                                    s.work_secs = (profile.work_minutes * 60) as u64;
-                                    s.short_break_secs = (profile.short_break_minutes * 60) as u64;
-                                    s.long_break_secs = (profile.long_break_minutes * 60) as u64;
-                                    s.total_cycles = profile.cycles_until_long_break;
-                                    s.profile_name = Some(profile.name);
+                                    s.apply_profile(
+                                        profile.work_minutes,
+                                        profile.short_break_minutes,
+                                        profile.long_break_minutes,
+                                        profile.cycles_until_long_break,
+                                        Some(profile.name),
+                                    );
                                 }
                             }
                         }
@@ -79,23 +81,16 @@ pub fn create_tray(app: &tauri::App) -> tauri::Result<()> {
                         Ok(g) => g,
                         Err(p) => p.into_inner(),
                     };
-                    let prev = s.phase.clone();
-                    let next = s.next_phase();
-                    s.phase = next.clone();
-                    s.phase_duration_secs = s.get_phase_duration(&next);
-                    s.start_instant = Some(std::time::Instant::now());
-                    s.seconds_left = s.phase_duration_secs as i64;
-                    if prev == crate::timer::state::Phase::Working {
-                        s.current_cycle += 1;
-                    }
+                    let prev = s.advance_phase();
+                    let next = s.phase.clone();
                     drop(s);
 
                     let payload = serde_json::json!({
-                        "new_phase": format!("{:?}", next),
-                        "previous_phase": format!("{:?}", prev),
+                        "new_phase": next.to_string(),
+                        "previous_phase": prev.to_string(),
                     });
                     app.emit("phase_change", payload).ok();
-                    crate::tray::update_tray_icon(app, &format!("{:?}", next));
+                    crate::tray::update_tray_icon(app, &next.to_string());
                 }
                 "show" => {
                     if let Some(window) = app.get_webview_window("main") {
