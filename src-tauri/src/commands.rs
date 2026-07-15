@@ -306,37 +306,16 @@ pub fn get_active_profile(db: State<'_, Mutex<Connection>>) -> Result<Option<pro
 #[tauri::command]
 pub fn get_stats(db: State<'_, Mutex<Connection>>, from: String, to: String) -> Result<serde_json::Value, String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
-    let sessions_list = sessions::get_sessions_in_range(&conn, &from, &to).map_err(|e| e.to_string())?;
+    let stats = sessions::aggregate_stats(&conn, &from, &to).map_err(|e| e.to_string())?;
 
-    let total_sessions = sessions_list.len();
-    let total_focus_seconds: i64 = sessions_list.iter()
-        .filter(|s| s.session_type == "work" && s.completed)
-        .map(|s| s.duration_seconds)
-        .sum();
-    let completed_pomodoros = sessions_list.iter()
-        .filter(|s| s.session_type == "work" && s.completed)
-        .count();
-
-    let mut by_day: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-    for s in &sessions_list {
-        if s.session_type == "work" && s.completed {
-            let day = s.start_time.split('T').next().unwrap_or("").to_string();
-            *by_day.entry(day).or_insert(0) += 1;
-        }
-    }
-
-    let mut by_label: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-    for s in &sessions_list {
-        if s.session_type == "work" && s.completed {
-            let label = s.label.clone().unwrap_or("Sin etiqueta".to_string());
-            *by_label.entry(label).or_insert(0) += s.duration_seconds;
-        }
-    }
+    let by_day: std::collections::HashMap<String, i64> = stats.by_day.into_iter().collect();
+    let by_label: std::collections::HashMap<String, i64> = stats.by_label.into_iter()
+        .map(|(label, total)| (label.unwrap_or_else(|| "Sin etiqueta".to_string()), total))
+        .collect();
 
     Ok(serde_json::json!({
-        "total_sessions": total_sessions,
-        "total_focus_seconds": total_focus_seconds,
-        "completed_pomodoros": completed_pomodoros,
+        "total_focus_seconds": stats.total_focus_seconds,
+        "completed_pomodoros": stats.completed_pomodoros,
         "by_day": by_day,
         "by_label": by_label,
     }))

@@ -7,6 +7,7 @@ async function loadSettings() {
         document.getElementById('setting-notifications').checked = settings.notifications_enabled === 'true';
         document.getElementById('setting-theme').value = settings.theme || 'dark';
         document.getElementById('setting-minimize-tray').checked = settings.minimize_to_tray === 'true';
+        document.getElementById('setting-auto-start').checked = settings.auto_start_next_phase === 'true';
     } catch (e) {
         console.error('[settings] load failed:', e);
     }
@@ -21,6 +22,7 @@ document.addEventListener('DOMContentLoaded', () => {
             notifications_enabled: document.getElementById('setting-notifications').checked.toString(),
             theme: document.getElementById('setting-theme').value,
             minimize_to_tray: document.getElementById('setting-minimize-tray').checked.toString(),
+            auto_start_next_phase: document.getElementById('setting-auto-start').checked.toString(),
         };
 
         try {

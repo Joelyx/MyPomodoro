@@ -2,7 +2,7 @@ pub mod state;
 
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use state::{TimerState, Phase};
 
@@ -82,11 +82,16 @@ fn handle_phase_complete(app: &AppHandle, state: &mut TimerState) {
         state.current_cycle += 1;
     }
 
-    // Don't auto-start next phase — wait for user to focus the window
-    // (unless timer is fully complete)
+    // Auto-start next phase if the user has opted in, otherwise wait for
+    // them to bring the window into focus.
+    let auto_start = get_setting_bool(app, "auto_start_next_phase");
     if next_phase == Phase::Idle {
         state.is_running = false;
         state.start_instant = None;
+        state.awaiting_focus = false;
+    } else if auto_start {
+        state.is_running = true;
+        state.start_instant = Some(Instant::now());
         state.awaiting_focus = false;
     } else {
         state.is_running = false;
@@ -128,6 +133,7 @@ fn handle_phase_complete(app: &AppHandle, state: &mut TimerState) {
         "cycle": state.current_cycle,
         "total_cycles": state.total_cycles,
         "awaiting_focus": state.awaiting_focus,
+        "auto_starting": auto_start && next_phase != Phase::Idle,
     });
     app.emit("phase_change", phase_payload).ok();
 

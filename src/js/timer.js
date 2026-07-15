@@ -298,10 +298,12 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error('[timer] phase_change state fetch failed:', e);
         }
 
-        if (payload.awaiting_focus) {
+        if (payload.awaiting_focus && !payload.auto_starting) {
             awaitingFocus = true;
             startAlertLoop();
             setControlsState('awaiting');
+        } else if (payload.auto_starting) {
+            setControlsState('running');
         }
 
         if (payload.new_phase === 'Idle') {

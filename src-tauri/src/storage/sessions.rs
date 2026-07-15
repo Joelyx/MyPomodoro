@@ -50,6 +50,78 @@ pub fn get_sessions_in_range(conn: &Connection, from: &str, to: &str) -> rusqlit
     sessions.collect()
 }
 
+/// Aggregated stats over a range. Computes everything in SQL so the work
+/// scales with the date range, not the total session count.
+pub struct Stats {
+    pub total_focus_seconds: i64,
+    pub completed_pomodoros: i64,
+    pub by_day: Vec<(String, i64)>,
+    pub by_label: Vec<(Option<String>, i64)>,
+}
+
+pub fn aggregate_stats(conn: &Connection, from: &str, to: &str) -> rusqlite::Result<Stats> {
+    let focus: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(duration_seconds), 0)
+         FROM sessions
+         WHERE session_type = 'work' AND completed = 1
+           AND start_time >= ?1 AND start_time <= ?2",
+        rusqlite::params![from, to],
+        |row| row.get(0),
+    )?;
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sessions
+         WHERE session_type = 'work' AND completed = 1
+           AND start_time >= ?1 AND start_time <= ?2",
+        rusqlite::params![from, to],
+        |row| row.get(0),
+    )?;
+
+    let mut by_day: Vec<(String, i64)> = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT substr(start_time, 1, 10) AS day, COUNT(*) AS c
+             FROM sessions
+             WHERE session_type = 'work' AND completed = 1
+               AND start_time >= ?1 AND start_time <= ?2
+             GROUP BY day
+             ORDER BY day"
+        )?;
+        let rows = stmt.query_map(rusqlite::params![from, to], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for r in rows {
+            by_day.push(r?);
+        }
+    }
+
+    let mut by_label: Vec<(Option<String>, i64)> = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT COALESCE(label, '') AS label, SUM(duration_seconds) AS total
+             FROM sessions
+             WHERE session_type = 'work' AND completed = 1
+               AND start_time >= ?1 AND start_time <= ?2
+             GROUP BY label
+             ORDER BY total DESC"
+        )?;
+        let rows = stmt.query_map(rusqlite::params![from, to], |row| {
+            let label: String = row.get(0)?;
+            let label_opt = if label.is_empty() { None } else { Some(label) };
+            Ok((label_opt, row.get::<_, i64>(1)?))
+        })?;
+        for r in rows {
+            by_label.push(r?);
+        }
+    }
+
+    Ok(Stats {
+        total_focus_seconds: focus,
+        completed_pomodoros: count,
+        by_day,
+        by_label,
+    })
+}
+
 /// RFC 4180 escape: wrap in quotes if field contains comma, quote, CR or LF.
 /// Double up internal quotes.
 fn csv_escape(field: &str) -> String {
