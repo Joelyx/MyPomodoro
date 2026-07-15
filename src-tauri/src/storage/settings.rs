@@ -31,3 +31,8 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Resul
     )?;
     Ok(())
 }
+
+pub fn delete_setting(conn: &Connection, key: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM settings WHERE key = ?1", rusqlite::params![key])?;
+    Ok(())
+}

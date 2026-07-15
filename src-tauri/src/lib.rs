@@ -4,6 +4,7 @@ pub mod discord;
 pub mod tray;
 pub mod notifications;
 pub mod commands;
+pub mod secrets;
 
 use tauri::Manager;
 

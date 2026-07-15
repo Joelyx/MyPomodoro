@@ -42,8 +42,8 @@ pub fn start_timer(
     // Discord integration
     let conn = db.lock().map_err(|e| e.to_string())?;
     let app_id = settings::get_setting(&conn, "discord_app_id").map_err(|e| e.to_string())?.unwrap_or_default();
-    let token = settings::get_setting(&conn, "discord_token").map_err(|e| e.to_string())?.unwrap_or_default();
     drop(conn);
+    let token = crate::secrets::get_secret("discord_token").unwrap_or_default();
 
     if !app_id.is_empty() {
         // Reuse existing connection if present
@@ -337,11 +337,41 @@ pub fn export_csv(db: State<'_, Mutex<Connection>>, from: String, to: String) ->
 #[tauri::command]
 pub fn get_settings(db: State<'_, Mutex<Connection>>) -> Result<std::collections::HashMap<String, String>, String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
-    settings::get_all_settings(&conn).map_err(|e| e.to_string())
+    let mut map = settings::get_all_settings(&conn).map_err(|e| e.to_string())?;
+    drop(conn);
+
+    // Overlay secret values from the OS keyring
+    for key in crate::secrets::SECRET_KEYS {
+        if let Some(v) = crate::secrets::get_secret(key) {
+            map.insert(key.to_string(), v);
+        } else {
+            // Keyring missing entry — check DB and migrate on read
+            if let Ok(conn) = db.lock() {
+                if let Ok(Some(plain)) = settings::get_setting(&conn, key) {
+                    if !plain.is_empty() {
+                        if let Err(e) = crate::secrets::set_secret(key, &plain) {
+                            eprintln!("[settings] migration to keyring failed: {}", e);
+                        } else {
+                            let _ = settings::delete_setting(&conn, key);
+                            map.insert(key.to_string(), plain);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(map)
 }
 
 #[tauri::command]
 pub fn update_setting(db: State<'_, Mutex<Connection>>, key: String, value: String) -> Result<(), String> {
+    // Secret keys are routed to the OS keyring, never written to SQLite
+    if crate::secrets::is_secret(&key) {
+        if value.is_empty() {
+            return crate::secrets::delete_secret(&key);
+        }
+        return crate::secrets::set_secret(&key, &value);
+    }
     let conn = db.lock().map_err(|e| e.to_string())?;
     settings::set_setting(&conn, &key, &value).map_err(|e| e.to_string())
 }
@@ -364,10 +394,8 @@ pub fn test_discord_rpc(db: State<'_, Mutex<Connection>>) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub fn test_discord_dnd(db: State<'_, Mutex<Connection>>) -> Result<(), String> {
-    let conn = db.lock().map_err(|e| e.to_string())?;
-    let token = settings::get_setting(&conn, "discord_token").map_err(|e| e.to_string())?.unwrap_or_default();
-    drop(conn);
+pub fn test_discord_dnd(_db: State<'_, Mutex<Connection>>) -> Result<(), String> {
+    let token = crate::secrets::get_secret("discord_token").unwrap_or_default();
     if token.is_empty() {
         return Err("No Discord token configured".to_string());
     }

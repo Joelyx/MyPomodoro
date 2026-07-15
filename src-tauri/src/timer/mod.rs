@@ -156,8 +156,7 @@ fn update_discord_on_phase(app: &AppHandle, phase: &Phase, duration_secs: u64) {
         if let Ok(conn) = db_mutex.lock() {
             let app_id = crate::storage::settings::get_setting(&conn, "discord_app_id")
                 .ok().flatten().unwrap_or_default();
-            let token = crate::storage::settings::get_setting(&conn, "discord_token")
-                .ok().flatten().unwrap_or_default();
+            let token = crate::secrets::get_secret("discord_token").unwrap_or_default();
 
             // Update Rich Presence
             if !app_id.is_empty() {
