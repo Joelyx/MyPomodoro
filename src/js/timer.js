@@ -42,9 +42,19 @@ function playBellSound() {
     });
 }
 
+// Cap the alert loop so an absent user doesn't get pinged forever.
+const MAX_ALERT_REPEATS = 6; // 6 × 10s = 1 minute of audio cues
+let alertRepeatCount = 0;
+
 function startAlertLoop() {
     playBellSound();
+    alertRepeatCount = 0;
     alertIntervalId = setInterval(() => {
+        alertRepeatCount += 1;
+        if (alertRepeatCount >= MAX_ALERT_REPEATS) {
+            stopAlertLoop();
+            return;
+        }
         playBellSound();
     }, 10000);
 

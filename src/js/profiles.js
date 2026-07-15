@@ -75,6 +75,9 @@ async function loadProfiles() {
                         const profile = profiles.find(p => p.id === id);
                         if (profile) showEditor(profile);
                     } else if (action === 'delete') {
+                        const profileName = btn.closest('.profile-card')
+                            ?.querySelector('.profile-card-name')?.textContent || '';
+                        if (!confirm(`¿Borrar el perfil "${profileName}"?`)) return;
                         await window.tauriInvoke('delete_profile', { id });
                         await loadProfiles();
                     }
