@@ -1,7 +1,7 @@
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    Manager,
+    Emitter, Manager,
 };
 use std::sync::{Arc, Mutex};
 
@@ -51,20 +51,41 @@ pub fn create_tray(app: &tauri::App) -> tauri::Result<()> {
                     }
                     s.is_running = true;
                     s.start_instant = Some(std::time::Instant::now());
+                    s.awaiting_focus = false;
+                    drop(s);
+
+                    // Emit so UI updates
+                    app.emit("timer_state_changed", serde_json::json!({})).ok();
+                    crate::tray::update_tray_icon(app, "Working");
                 }
                 "pause" => {
                     let state = app.state::<Arc<Mutex<crate::timer::state::TimerState>>>();
                     let mut s = state.lock().unwrap();
                     s.is_running = false;
+                    drop(s);
+
+                    app.emit("timer_state_changed", serde_json::json!({})).ok();
                 }
                 "skip" => {
                     let state = app.state::<Arc<Mutex<crate::timer::state::TimerState>>>();
                     let mut s = state.lock().unwrap();
+                    let prev = s.phase.clone();
                     let next = s.next_phase();
                     s.phase = next.clone();
                     s.phase_duration_secs = s.get_phase_duration(&next);
                     s.start_instant = Some(std::time::Instant::now());
                     s.seconds_left = s.phase_duration_secs as i64;
+                    if prev == crate::timer::state::Phase::Working {
+                        s.current_cycle += 1;
+                    }
+                    drop(s);
+
+                    let payload = serde_json::json!({
+                        "new_phase": format!("{:?}", next),
+                        "previous_phase": format!("{:?}", prev),
+                    });
+                    app.emit("phase_change", payload).ok();
+                    crate::tray::update_tray_icon(app, &format!("{:?}", next));
                 }
                 "show" => {
                     if let Some(window) = app.get_webview_window("main") {

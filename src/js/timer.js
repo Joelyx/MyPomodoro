@@ -269,6 +269,23 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }).catch(e => console.error('[timer] listen phase_change failed:', e));
 
+    window.tauriListen('timer_state_changed', async () => {
+        // Tray menu start/pause changed state — re-fetch and refresh UI
+        try {
+            const state = await window.tauriInvoke('get_timer_state');
+            updateTimerDisplay({
+                seconds_left: state.seconds_left,
+                total_seconds: state.phase_duration_secs,
+                phase: state.phase,
+                cycle: state.current_cycle,
+                total_cycles: state.total_cycles,
+            });
+            setControlsState(state.is_running ? 'running' : (state.phase === 'Idle' ? 'idle' : 'paused'));
+        } catch (e) {
+            console.error('[timer] timer_state_changed fetch failed:', e);
+        }
+    }).catch(e => console.error('[timer] listen timer_state_changed failed:', e));
+
     window.tauriListen('cycle_complete', (event) => {
         console.log(`Ciclo ${event.payload.cycle}/${event.payload.total_cycles} completado`);
     }).catch(e => console.error('[timer] listen cycle_complete failed:', e));
