@@ -6,6 +6,31 @@ use crate::discord::rpc::RpcManager;
 use crate::discord::dnd::DndManager;
 use rusqlite::Connection;
 
+/// Validate a user-edited profile. Returns the trimmed name on success
+/// so the caller can persist it. Pure: no I/O, no globals.
+pub fn validate_profile(profile: &profiles::Profile) -> Result<String, String> {
+    let trimmed = profile.name.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("El nombre del perfil no puede estar vacío".to_string());
+    }
+    if trimmed.len() > 64 {
+        return Err("El nombre del perfil es demasiado largo (máx 64)".to_string());
+    }
+    if !(1..=240).contains(&profile.work_minutes) {
+        return Err("Duración de trabajo inválida (1-240 min)".to_string());
+    }
+    if !(1..=60).contains(&profile.short_break_minutes) {
+        return Err("Descanso corto inválido (1-60 min)".to_string());
+    }
+    if !(1..=120).contains(&profile.long_break_minutes) {
+        return Err("Descanso largo inválido (1-120 min)".to_string());
+    }
+    if !(1..=20).contains(&profile.cycles_until_long_break) {
+        return Err("Ciclos inválidos (1-20)".to_string());
+    }
+    Ok(trimmed)
+}
+
 #[tauri::command]
 pub fn start_timer(
     app: AppHandle,
@@ -279,26 +304,7 @@ pub fn get_profiles(db: State<'_, Mutex<Connection>>) -> Result<Vec<profiles::Pr
 
 #[tauri::command]
 pub fn save_profile(db: State<'_, Mutex<Connection>>, profile: profiles::Profile) -> Result<i64, String> {
-    // Reject obviously invalid profiles up front
-    let trimmed = profile.name.trim().to_string();
-    if trimmed.is_empty() {
-        return Err("El nombre del perfil no puede estar vacío".to_string());
-    }
-    if trimmed.len() > 64 {
-        return Err("El nombre del perfil es demasiado largo (máx 64)".to_string());
-    }
-    if !(1..=240).contains(&profile.work_minutes) {
-        return Err("Duración de trabajo inválida (1-240 min)".to_string());
-    }
-    if !(1..=60).contains(&profile.short_break_minutes) {
-        return Err("Descanso corto inválido (1-60 min)".to_string());
-    }
-    if !(1..=120).contains(&profile.long_break_minutes) {
-        return Err("Descanso largo inválido (1-120 min)".to_string());
-    }
-    if !(1..=20).contains(&profile.cycles_until_long_break) {
-        return Err("Ciclos inválidos (1-20)".to_string());
-    }
+    let trimmed = validate_profile(&profile)?;
 
     let conn = db.lock().map_err(|e| e.to_string())?;
     let mut profile = profile;

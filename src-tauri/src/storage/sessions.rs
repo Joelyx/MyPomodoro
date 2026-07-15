@@ -124,7 +124,7 @@ pub fn aggregate_stats(conn: &Connection, from: &str, to: &str) -> rusqlite::Res
 
 /// RFC 4180 escape: wrap in quotes if field contains comma, quote, CR or LF.
 /// Double up internal quotes.
-fn csv_escape(field: &str) -> String {
+pub(crate) fn csv_escape(field: &str) -> String {
     if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
         let escaped = field.replace('"', "\"\"");
         format!("\"{}\"", escaped)
@@ -152,4 +152,38 @@ pub fn export_sessions_csv(conn: &Connection, from: &str, to: &str) -> rusqlite:
         ));
     }
     Ok(csv)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_escape_passthrough_for_plain_text() {
+        assert_eq!(csv_escape("hello"), "hello");
+        assert_eq!(csv_escape(""), "");
+        assert_eq!(csv_escape("2024-01-15T10:00:00"), "2024-01-15T10:00:00");
+    }
+
+    #[test]
+    fn csv_escape_wraps_comma_in_quotes() {
+        assert_eq!(csv_escape("hello, world"), "\"hello, world\"");
+    }
+
+    #[test]
+    fn csv_escape_doubles_internal_quotes() {
+        assert_eq!(csv_escape("she said \"hi\""), "\"she said \"\"hi\"\"\"");
+    }
+
+    #[test]
+    fn csv_escape_wraps_newlines() {
+        assert_eq!(csv_escape("line1\nline2"), "\"line1\nline2\"");
+        assert_eq!(csv_escape("line1\r\nline2"), "\"line1\r\nline2\"");
+    }
+
+    #[test]
+    fn csv_escape_combined_special_chars() {
+        // comma + quote + newline all at once
+        assert_eq!(csv_escape("a,\"b\n"), "\"a,\"\"b\n\"");
+    }
 }
