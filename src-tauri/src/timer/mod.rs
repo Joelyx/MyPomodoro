@@ -45,11 +45,19 @@ fn handle_phase_complete(app: &AppHandle, state: &mut TimerState) {
     if prev_phase == Phase::Working {
         if let Some(db_mutex) = app.try_state::<std::sync::Mutex<rusqlite::Connection>>() {
             if let Ok(conn) = db_mutex.lock() {
+                let now = chrono::Utc::now();
+                let elapsed_secs = state.start_instant
+                    .map(|inst| inst.elapsed().as_secs())
+                    .unwrap_or(state.phase_duration_secs);
+                let actual_duration = elapsed_secs.min(state.phase_duration_secs);
+                let start_time = (now - chrono::Duration::seconds(actual_duration as i64))
+                    .format("%Y-%m-%dT%H:%M:%S").to_string();
+                let end_time = now.format("%Y-%m-%dT%H:%M:%S").to_string();
                 let session = crate::storage::sessions::Session {
                     id: None,
-                    start_time: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
-                    end_time: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
-                    duration_seconds: state.phase_duration_secs as i64,
+                    start_time,
+                    end_time,
+                    duration_seconds: actual_duration as i64,
                     session_type: "work".to_string(),
                     completed: true,
                     label: state.label.clone(),

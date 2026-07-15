@@ -77,16 +77,41 @@ pub fn skip_phase(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> R
     let mut s = state.lock().map_err(|e| e.to_string())?;
     let next = s.next_phase();
     let prev = s.phase.clone();
+    let now = chrono::Utc::now();
+    let elapsed_secs = s.start_instant
+        .map(|inst| inst.elapsed().as_secs())
+        .unwrap_or(s.phase_duration_secs);
+    let actual_duration = elapsed_secs.min(s.phase_duration_secs);
+    let start_time = (now - chrono::Duration::seconds(actual_duration as i64))
+        .format("%Y-%m-%dT%H:%M:%S").to_string();
+    let end_time = now.format("%Y-%m-%dT%H:%M:%S").to_string();
+
+    // Save partial work session to DB if skipping a work phase
+    if prev == Phase::Working {
+        if let Some(db_mutex) = app.try_state::<std::sync::Mutex<rusqlite::Connection>>() {
+            if let Ok(conn) = db_mutex.lock() {
+                let session = crate::storage::sessions::Session {
+                    id: None,
+                    start_time,
+                    end_time,
+                    duration_seconds: actual_duration as i64,
+                    session_type: "work".to_string(),
+                    completed: false,
+                    label: s.label.clone(),
+                    profile_name: s.profile_name.clone(),
+                };
+                let _ = crate::storage::sessions::insert_session(&conn, &session);
+            }
+        }
+        s.current_cycle += 1;
+    }
+
     s.phase = next.clone();
     s.phase_duration_secs = s.get_phase_duration(&next);
     s.start_instant = Some(std::time::Instant::now());
     s.seconds_left = s.phase_duration_secs as i64;
     s.awaiting_focus = false;
     s.is_running = true;
-
-    if prev == Phase::Working {
-        s.current_cycle += 1;
-    }
 
     // If skipping to Idle (after LongBreak), stop the timer
     if next == Phase::Idle {
