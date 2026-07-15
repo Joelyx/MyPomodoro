@@ -29,17 +29,35 @@ pub fn run() {
             timer::start_timer_thread(app.handle().clone(), timer_state);
 
             // Initialize tray (skip on systems without tray support)
-            let _ = tray::create_tray(app).map_err(|e| {
-                eprintln!("[tray] Failed to create tray: {}", e);
-                e
-            });
+            let tray_created = tray::create_tray(app).is_ok();
+            if !tray_created {
+                eprintln!("[tray] Failed to create tray; app will quit on close");
+            }
+            app.manage(tray::TrayState(tray_created));
 
             Ok(())
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                window.hide().ok();
-                api.prevent_close();
+                // Read minimize_to_tray setting and tray state
+                let tray_state: tauri::State<tray::TrayState> = window.state();
+                let minimize_to_tray = window
+                    .app_handle()
+                    .try_state::<std::sync::Mutex<rusqlite::Connection>>()
+                    .and_then(|db| {
+                        let conn = db.lock().ok()?;
+                        storage::settings::get_setting(&conn, "minimize_to_tray")
+                            .ok()
+                            .flatten()
+                    })
+                    .map(|v| v == "true")
+                    .unwrap_or(false);
+
+                if tray_state.0 && minimize_to_tray {
+                    window.hide().ok();
+                    api.prevent_close();
+                }
+                // else: allow normal close (app exits)
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -61,6 +79,7 @@ pub fn run() {
             commands::update_setting,
             commands::test_discord_rpc,
             commands::test_discord_dnd,
+            commands::quit_app,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

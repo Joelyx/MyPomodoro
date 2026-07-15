@@ -14,19 +14,49 @@ async function loadProfiles() {
             const card = document.createElement('div');
             card.className = 'profile-card' + (profile.is_active ? ' active' : '');
 
-            card.innerHTML = `
-                <div class="profile-card-info">
-                    <div class="profile-card-name">${profile.name}</div>
-                    <div class="profile-card-details">
-                        ${profile.work_minutes} / ${profile.short_break_minutes} / ${profile.long_break_minutes} min · ${profile.cycles_until_long_break} ciclos
-                    </div>
-                </div>
-                <div class="profile-card-actions">
-                    ${!profile.is_active ? `<button class="icon-btn" data-action="activate" data-id="${profile.id}">✓</button>` : ''}
-                    ${!profile.is_predefined ? `<button class="icon-btn" data-action="edit" data-id="${profile.id}">✎</button>` : ''}
-                    ${!profile.is_predefined ? `<button class="icon-btn" data-action="delete" data-id="${profile.id}">🗑</button>` : ''}
-                </div>
-            `;
+            const info = document.createElement('div');
+            info.className = 'profile-card-info';
+
+            const name = document.createElement('div');
+            name.className = 'profile-card-name';
+            name.textContent = profile.name;
+
+            const details = document.createElement('div');
+            details.className = 'profile-card-details';
+            details.textContent = `${profile.work_minutes} / ${profile.short_break_minutes} / ${profile.long_break_minutes} min · ${profile.cycles_until_long_break} ciclos`;
+
+            info.appendChild(name);
+            info.appendChild(details);
+
+            const actions = document.createElement('div');
+            actions.className = 'profile-card-actions';
+
+            if (!profile.is_active) {
+                const activateBtn = document.createElement('button');
+                activateBtn.className = 'icon-btn';
+                activateBtn.dataset.action = 'activate';
+                activateBtn.dataset.id = String(profile.id);
+                activateBtn.textContent = '✓';
+                actions.appendChild(activateBtn);
+            }
+            if (!profile.is_predefined) {
+                const editBtn = document.createElement('button');
+                editBtn.className = 'icon-btn';
+                editBtn.dataset.action = 'edit';
+                editBtn.dataset.id = String(profile.id);
+                editBtn.textContent = '✎';
+                actions.appendChild(editBtn);
+
+                const deleteBtn = document.createElement('button');
+                deleteBtn.className = 'icon-btn';
+                deleteBtn.dataset.action = 'delete';
+                deleteBtn.dataset.id = String(profile.id);
+                deleteBtn.textContent = '🗑';
+                actions.appendChild(deleteBtn);
+            }
+
+            card.appendChild(info);
+            card.appendChild(actions);
 
             profilesList.appendChild(card);
         });

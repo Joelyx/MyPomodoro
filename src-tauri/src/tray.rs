@@ -5,6 +5,10 @@ use tauri::{
 };
 use std::sync::{Arc, Mutex};
 
+/// Tracks whether the system tray was successfully created.
+/// Used by the window close handler to decide whether to hide or quit.
+pub struct TrayState(pub bool);
+
 pub fn create_tray(app: &tauri::App) -> tauri::Result<()> {
     let start = MenuItem::with_id(app, "start", "Start", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause", true, None::<&str>)?;

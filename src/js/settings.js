@@ -56,6 +56,15 @@ document.addEventListener('DOMContentLoaded', () => {
             alert('Error: ' + e);
         }
     });
+
+    document.getElementById('btn-quit-app').addEventListener('click', async () => {
+        if (!confirm('¿Salir de MyPomodoro?')) return;
+        try {
+            await window.tauriInvoke('quit_app');
+        } catch (e) {
+            console.error('[settings] quit failed:', e);
+        }
+    });
 });
 
 window.loadSettings = loadSettings;

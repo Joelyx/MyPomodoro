@@ -327,3 +327,13 @@ pub fn test_discord_dnd(db: State<'_, Mutex<Connection>>) -> Result<(), String> 
     dnd.restore_status().map_err(|e| e)?;
     Ok(())
 }
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    // Disconnect Discord cleanly before exit
+    let state: tauri::State<Arc<Mutex<TimerState>>> = app.state();
+    if let Ok(mut s) = state.lock() {
+        s.is_running = false;
+    }
+    app.exit(0);
+}
