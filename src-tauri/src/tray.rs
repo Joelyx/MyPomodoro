@@ -28,7 +28,11 @@ pub fn create_tray(app: &tauri::App) -> tauri::Result<()> {
             match event.id().as_ref() {
                 "start" => {
                     let state = app.state::<Arc<Mutex<crate::timer::state::TimerState>>>();
-                    let mut s = state.lock().unwrap();
+                    // Recover from poison instead of panicking
+                    let mut s = match state.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
                     if s.phase == crate::timer::state::Phase::Idle {
                         // Load active profile
                         if let Some(db) = app.try_state::<std::sync::Mutex<rusqlite::Connection>>() {
@@ -60,7 +64,10 @@ pub fn create_tray(app: &tauri::App) -> tauri::Result<()> {
                 }
                 "pause" => {
                     let state = app.state::<Arc<Mutex<crate::timer::state::TimerState>>>();
-                    let mut s = state.lock().unwrap();
+                    let mut s = match state.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
                     s.is_running = false;
                     drop(s);
 
@@ -68,7 +75,10 @@ pub fn create_tray(app: &tauri::App) -> tauri::Result<()> {
                 }
                 "skip" => {
                     let state = app.state::<Arc<Mutex<crate::timer::state::TimerState>>>();
-                    let mut s = state.lock().unwrap();
+                    let mut s = match state.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
                     let prev = s.phase.clone();
                     let next = s.next_phase();
                     s.phase = next.clone();

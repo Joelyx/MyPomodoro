@@ -10,7 +10,12 @@ pub fn start_timer_thread(app: AppHandle, state: Arc<Mutex<TimerState>>) {
     thread::spawn(move || {
         loop {
             thread::sleep(Duration::from_secs(1));
-            let mut s = state.lock().unwrap();
+            // Recover from poison so a panic in one lock holder doesn't
+            // permanently kill the timer thread.
+            let mut s = match state.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
             if !s.is_running {
                 drop(s);
                 continue;
@@ -145,10 +150,14 @@ fn get_setting_bool(app: &AppHandle, key: &str) -> bool {
             return crate::storage::settings::get_setting(&conn, key)
                 .ok()
                 .flatten()
-                .unwrap_or("true".to_string()) == "true";
+                .map(|v| v == "true")
+                // Default to false: if the DB is unavailable or the setting is
+                // missing, don't fire sound/notifications the user may have
+                // disabled.
+                .unwrap_or(false);
         }
     }
-    true
+    false
 }
 
 fn update_discord_on_phase(app: &AppHandle, phase: &Phase, duration_secs: u64) {

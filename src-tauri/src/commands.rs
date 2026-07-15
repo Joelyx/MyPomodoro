@@ -256,8 +256,32 @@ pub fn get_profiles(db: State<'_, Mutex<Connection>>) -> Result<Vec<profiles::Pr
 
 #[tauri::command]
 pub fn save_profile(db: State<'_, Mutex<Connection>>, profile: profiles::Profile) -> Result<i64, String> {
+    // Reject obviously invalid profiles up front
+    let trimmed = profile.name.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("El nombre del perfil no puede estar vacío".to_string());
+    }
+    if trimmed.len() > 64 {
+        return Err("El nombre del perfil es demasiado largo (máx 64)".to_string());
+    }
+    if !(1..=240).contains(&profile.work_minutes) {
+        return Err("Duración de trabajo inválida (1-240 min)".to_string());
+    }
+    if !(1..=60).contains(&profile.short_break_minutes) {
+        return Err("Descanso corto inválido (1-60 min)".to_string());
+    }
+    if !(1..=120).contains(&profile.long_break_minutes) {
+        return Err("Descanso largo inválido (1-120 min)".to_string());
+    }
+    if !(1..=20).contains(&profile.cycles_until_long_break) {
+        return Err("Ciclos inválidos (1-20)".to_string());
+    }
+
     let conn = db.lock().map_err(|e| e.to_string())?;
-    if let Some(id) = profile.id {
+    let mut profile = profile;
+    profile.name = trimmed;
+    let id = profile.id;
+    if let Some(id) = id {
         profiles::update_profile(&conn, &profile).map_err(|e| e.to_string())?;
         Ok(id)
     } else {
@@ -384,12 +408,16 @@ pub fn test_discord_rpc(db: State<'_, Mutex<Connection>>) -> Result<(), String> 
     if app_id.is_empty() {
         return Err("No Discord App ID configured".to_string());
     }
-    let mut rpc = RpcManager::new(&app_id);
-    rpc.connect().map_err(|e| e)?;
-    rpc.update_activity("Test", "MyPomodoro test", None).map_err(|e| e)?;
-    std::thread::sleep(std::time::Duration::from_secs(3));
-    rpc.clear_activity().map_err(|e| e)?;
-    rpc.disconnect();
+    // Run on a worker thread so the Tauri main thread isn't blocked
+    // by the 3-second visibility window.
+    std::thread::spawn(move || {
+        let mut rpc = RpcManager::new(&app_id);
+        if rpc.connect().is_err() { return; }
+        let _ = rpc.update_activity("Test", "MyPomodoro test", None);
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let _ = rpc.clear_activity();
+        rpc.disconnect();
+    });
     Ok(())
 }
 
@@ -399,11 +427,14 @@ pub fn test_discord_dnd(_db: State<'_, Mutex<Connection>>) -> Result<(), String>
     if token.is_empty() {
         return Err("No Discord token configured".to_string());
     }
-    let mut dnd = DndManager::new(&token);
-    dnd.save_current_status().map_err(|e| e)?;
-    dnd.set_dnd().map_err(|e| e)?;
-    std::thread::sleep(std::time::Duration::from_secs(3));
-    dnd.restore_status().map_err(|e| e)?;
+    // Run on a worker thread so the 3-second DND window doesn't freeze the UI.
+    std::thread::spawn(move || {
+        let mut dnd = DndManager::new(&token);
+        if dnd.save_current_status().is_err() { return; }
+        let _ = dnd.set_dnd();
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let _ = dnd.restore_status();
+    });
     Ok(())
 }
 

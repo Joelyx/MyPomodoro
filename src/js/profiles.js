@@ -121,13 +121,26 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btn-cancel-profile').addEventListener('click', hideEditor);
     document.getElementById('btn-save-profile').addEventListener('click', async () => {
         const id = document.getElementById('profile-id').value;
+        const name = document.getElementById('profile-name').value.trim();
+        const work = parseInt(document.getElementById('profile-work').value);
+        const shortBreak = parseInt(document.getElementById('profile-short-break').value);
+        const longBreak = parseInt(document.getElementById('profile-long-break').value);
+        const cycles = parseInt(document.getElementById('profile-cycles').value);
+
+        // Validate before sending so the user gets fast feedback
+        if (!name) { alert('El nombre no puede estar vacío'); return; }
+        if (!Number.isInteger(work) || work < 1 || work > 240) { alert('Trabajo: 1-240 min'); return; }
+        if (!Number.isInteger(shortBreak) || shortBreak < 1 || shortBreak > 60) { alert('Descanso corto: 1-60 min'); return; }
+        if (!Number.isInteger(longBreak) || longBreak < 1 || longBreak > 120) { alert('Descanso largo: 1-120 min'); return; }
+        if (!Number.isInteger(cycles) || cycles < 1 || cycles > 20) { alert('Ciclos: 1-20'); return; }
+
         const profile = {
             id: id ? parseInt(id) : null,
-            name: document.getElementById('profile-name').value,
-            work_minutes: parseInt(document.getElementById('profile-work').value),
-            short_break_minutes: parseInt(document.getElementById('profile-short-break').value),
-            long_break_minutes: parseInt(document.getElementById('profile-long-break').value),
-            cycles_until_long_break: parseInt(document.getElementById('profile-cycles').value),
+            name,
+            work_minutes: work,
+            short_break_minutes: shortBreak,
+            long_break_minutes: longBreak,
+            cycles_until_long_break: cycles,
             is_predefined: false,
             is_active: false,
         };
