@@ -46,6 +46,26 @@ function playBellSound() {
 const MAX_ALERT_REPEATS = 6; // 6 × 10s = 1 minute of audio cues
 let alertRepeatCount = 0;
 
+// "Today" summary shown under the timer.
+async function refreshTodaySummary() {
+    try {
+        const today = new Date().toISOString().split('T')[0];
+        const stats = await window.tauriInvoke('get_stats', {
+            from: today + 'T00:00:00',
+            to: today + 'T23:59:59',
+        });
+        const count = stats.completed_pomodoros || 0;
+        const totalMin = Math.round((stats.total_focus_seconds || 0) / 60);
+        const h = Math.floor(totalMin / 60);
+        const m = totalMin % 60;
+        document.getElementById('today-count').textContent = count;
+        document.getElementById('today-focus').textContent = `${h}h ${m}m`;
+    } catch (e) {
+        console.error('[timer] today summary failed:', e);
+    }
+}
+window.refreshTodaySummary = refreshTodaySummary;
+
 function startAlertLoop() {
     playBellSound();
     alertRepeatCount = 0;
@@ -311,6 +331,14 @@ document.addEventListener('DOMContentLoaded', () => {
     window.tauriListen('play_sound', () => {
         playBellSound();
     }).catch(e => console.error('[timer] listen play_sound failed:', e));
+
+    window.tauriListen('cycle_complete', () => {
+        // A work session just completed — refresh the today summary.
+        refreshTodaySummary();
+    }).catch(e => console.error('[timer] listen cycle_complete for summary failed:', e));
+
+    // Initial load
+    refreshTodaySummary();
 
     window.tauriListen('cycle_complete', (event) => {
         console.log(`Ciclo ${event.payload.cycle}/${event.payload.total_cycles} completado`);

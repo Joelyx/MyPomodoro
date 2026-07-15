@@ -85,8 +85,55 @@ async function refreshStats(from, to) {
                 plugins: { legend: { position: 'bottom' } }
             }
         });
+
+        await renderSessionsList(from, to);
     } catch (e) {
         console.error('[stats] refreshStats failed:', e);
+    }
+}
+
+async function renderSessionsList(from, to) {
+    const container = document.getElementById('sessions-list');
+    if (!container) return;
+    try {
+        const sessions = await window.tauriInvoke('get_sessions', { from, to });
+        if (!sessions || sessions.length === 0) {
+            container.innerHTML = '<div class="sessions-empty">No hay sesiones en este rango.</div>';
+            return;
+        }
+        container.innerHTML = '';
+        for (const s of sessions) {
+            const row = document.createElement('div');
+            row.className = 'session-row';
+            const date = s.start_time.split('T')[0];
+            const time = s.start_time.split('T')[1]?.slice(0, 5) || '';
+            const mins = Math.round(s.duration_seconds / 60);
+            const label = s.label || s.profile_name || '—';
+            row.innerHTML = ''; // safety; build via textContent
+            const dateEl = document.createElement('span');
+            dateEl.className = 'session-date';
+            dateEl.textContent = date;
+            const timeEl = document.createElement('span');
+            timeEl.className = 'session-time';
+            timeEl.textContent = time;
+            const labelEl = document.createElement('span');
+            labelEl.className = 'session-label';
+            labelEl.textContent = label;
+            const durEl = document.createElement('span');
+            durEl.className = 'session-dur';
+            durEl.textContent = `${mins}m`;
+            const stateEl = document.createElement('span');
+            stateEl.className = 'session-state';
+            stateEl.textContent = s.completed ? '✓' : '·';
+            row.appendChild(dateEl);
+            row.appendChild(timeEl);
+            row.appendChild(labelEl);
+            row.appendChild(durEl);
+            row.appendChild(stateEl);
+            container.appendChild(row);
+        }
+    } catch (e) {
+        console.error('[stats] renderSessionsList failed:', e);
     }
 }
 

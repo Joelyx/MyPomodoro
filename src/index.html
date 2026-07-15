@@ -47,6 +47,10 @@
                     <button id="btn-stop" class="btn btn-danger" disabled>Detener</button>
                 </div>
             </div>
+            <div class="today-summary" id="today-summary">
+                Hoy: <span id="today-count">0</span> pomodoros ·
+                <span id="today-focus">0h 0m</span> de enfoque
+            </div>
         </div>
 
         <!-- Profiles View -->
@@ -116,6 +120,12 @@
                 <div class="chart-container">
                     <h3>Tiempo por etiqueta</h3>
                     <canvas id="chart-by-label"></canvas>
+                </div>
+            </div>
+            <div class="sessions-list-section">
+                <h3>Sesiones individuales</h3>
+                <div class="sessions-list" id="sessions-list">
+                    <div class="sessions-empty">No hay sesiones en este rango.</div>
                 </div>
             </div>
         </div>
