@@ -50,20 +50,33 @@ pub fn get_sessions_in_range(conn: &Connection, from: &str, to: &str) -> rusqlit
     sessions.collect()
 }
 
+/// RFC 4180 escape: wrap in quotes if field contains comma, quote, CR or LF.
+/// Double up internal quotes.
+fn csv_escape(field: &str) -> String {
+    if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
+        let escaped = field.replace('"', "\"\"");
+        format!("\"{}\"", escaped)
+    } else {
+        field.to_string()
+    }
+}
+
 pub fn export_sessions_csv(conn: &Connection, from: &str, to: &str) -> rusqlite::Result<String> {
     let sessions = get_sessions_in_range(conn, from, to)?;
     let mut csv = String::from("id,start_time,end_time,duration_seconds,session_type,completed,label,profile_name\n");
     for s in sessions {
+        let label = s.label.as_deref().unwrap_or("");
+        let profile = s.profile_name.as_deref().unwrap_or("");
         csv.push_str(&format!(
             "{},{},{},{},{},{},{},{}\n",
             s.id.unwrap_or(0),
-            s.start_time,
-            s.end_time,
+            csv_escape(&s.start_time),
+            csv_escape(&s.end_time),
             s.duration_seconds,
-            s.session_type,
+            csv_escape(&s.session_type),
             s.completed,
-            s.label.unwrap_or_default(),
-            s.profile_name.unwrap_or_default(),
+            csv_escape(label),
+            csv_escape(profile),
         ));
     }
     Ok(csv)
