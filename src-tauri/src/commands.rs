@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{State, AppHandle, Emitter, Manager};
 use crate::storage::{sessions, profiles, settings};
 use crate::timer::state::{TimerState, Phase};
@@ -9,7 +9,7 @@ use rusqlite::Connection;
 #[tauri::command]
 pub fn start_timer(
     app: AppHandle,
-    state: State<'_, Mutex<TimerState>>,
+    state: State<'_, Arc<Mutex<TimerState>>>,
     db: State<'_, Mutex<Connection>>,
     label: Option<String>,
 ) -> Result<(), String> {
@@ -27,13 +27,17 @@ pub fn start_timer(
         }
         s.phase = Phase::Working;
         s.current_cycle = 0;
+        s.phase_duration_secs = s.get_phase_duration(&s.phase);
+        s.seconds_left = s.phase_duration_secs as i64;
+    } else {
+        // Resume from pause: use remaining time as new duration
+        s.phase_duration_secs = s.seconds_left.max(0) as u64;
     }
 
     s.label = label;
     s.is_running = true;
-    s.phase_duration_secs = s.get_phase_duration(&s.phase);
+    s.awaiting_focus = false;
     s.start_instant = Some(std::time::Instant::now());
-    s.seconds_left = s.phase_duration_secs as i64;
 
     // Discord integration
     let conn = db.lock().map_err(|e| e.to_string())?;
@@ -62,14 +66,14 @@ pub fn start_timer(
 }
 
 #[tauri::command]
-pub fn pause_timer(state: State<'_, Mutex<TimerState>>) -> Result<(), String> {
+pub fn pause_timer(state: State<'_, Arc<Mutex<TimerState>>>) -> Result<(), String> {
     let mut s = state.lock().map_err(|e| e.to_string())?;
     s.is_running = false;
     Ok(())
 }
 
 #[tauri::command]
-pub fn skip_phase(app: AppHandle, state: State<'_, Mutex<TimerState>>) -> Result<(), String> {
+pub fn skip_phase(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> Result<(), String> {
     let mut s = state.lock().map_err(|e| e.to_string())?;
     let next = s.next_phase();
     let prev = s.phase.clone();
@@ -77,9 +81,27 @@ pub fn skip_phase(app: AppHandle, state: State<'_, Mutex<TimerState>>) -> Result
     s.phase_duration_secs = s.get_phase_duration(&next);
     s.start_instant = Some(std::time::Instant::now());
     s.seconds_left = s.phase_duration_secs as i64;
+    s.awaiting_focus = false;
+    s.is_running = true;
 
     if prev == Phase::Working {
         s.current_cycle += 1;
+    }
+
+    // If skipping to Idle (after LongBreak), stop the timer
+    if next == Phase::Idle {
+        s.is_running = false;
+        let completed = s.current_cycle;
+        app.emit("phase_change", serde_json::json!({
+            "new_phase": format!("{:?}", next),
+            "previous_phase": format!("{:?}", prev),
+            "cycle": s.current_cycle,
+            "total_cycles": s.total_cycles,
+        })).map_err(|e| e.to_string())?;
+        app.emit("timer_finished", serde_json::json!({
+            "completed_cycles": completed,
+        })).map_err(|e| e.to_string())?;
+        return Ok(());
     }
 
     app.emit("phase_change", serde_json::json!({
@@ -93,9 +115,11 @@ pub fn skip_phase(app: AppHandle, state: State<'_, Mutex<TimerState>>) -> Result
 }
 
 #[tauri::command]
-pub fn stop_timer(app: AppHandle, state: State<'_, Mutex<TimerState>>) -> Result<(), String> {
+pub fn stop_timer(app: AppHandle, state: State<'_, Arc<Mutex<TimerState>>>) -> Result<(), String> {
     let mut s = state.lock().map_err(|e| e.to_string())?;
+    let completed = s.current_cycle;
     s.is_running = false;
+    s.awaiting_focus = false;
     s.phase = Phase::Idle;
     s.seconds_left = 0;
     s.current_cycle = 0;
@@ -111,15 +135,66 @@ pub fn stop_timer(app: AppHandle, state: State<'_, Mutex<TimerState>>) -> Result
         let _ = dnd.restore_status();
     }
 
-    app.emit("timer_finished", serde_json::json!({"completed_cycles": 0})).map_err(|e| e.to_string())?;
+    app.emit("timer_finished", serde_json::json!({"completed_cycles": completed})).map_err(|e| e.to_string())?;
 
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_timer_state(state: State<'_, Mutex<TimerState>>) -> Result<TimerState, String> {
+pub fn get_timer_state(state: State<'_, Arc<Mutex<TimerState>>>) -> Result<TimerState, String> {
     let s = state.lock().map_err(|e| e.to_string())?;
     Ok(s.clone())
+}
+
+#[tauri::command]
+pub fn acknowledge_phase(
+    app: AppHandle,
+    state: State<'_, Arc<Mutex<TimerState>>>,
+    db: State<'_, Mutex<Connection>>,
+) -> Result<(), String> {
+    let mut s = state.lock().map_err(|e| e.to_string())?;
+
+    if !s.awaiting_focus {
+        return Ok(());
+    }
+
+    s.awaiting_focus = false;
+    s.is_running = true;
+    s.start_instant = Some(std::time::Instant::now());
+    s.phase_duration_secs = s.get_phase_duration(&s.phase);
+    s.seconds_left = s.phase_duration_secs as i64;
+
+    // Update Discord RPC for the new phase
+    let conn = db.lock().map_err(|e| e.to_string())?;
+    let app_id = settings::get_setting(&conn, "discord_app_id").map_err(|e| e.to_string())?.unwrap_or_default();
+    drop(conn);
+
+    if !app_id.is_empty() {
+        if let Some(rpc_state) = app.try_state::<Mutex<RpcManager>>() {
+            if let Ok(rpc) = rpc_state.lock() {
+                let (state_str, details) = match s.phase {
+                    Phase::Working => ("Trabajando", "Pomodoro en curso"),
+                    Phase::ShortBreak => ("Descanso corto", "En descanso"),
+                    Phase::LongBreak => ("Descanso largo", "En descanso"),
+                    _ => return Ok(()),
+                };
+                let end_ts = chrono::Utc::now().timestamp() + (s.phase_duration_secs as i64);
+                let _ = rpc.update_activity(state_str, details, Some(end_ts));
+            }
+        }
+    }
+
+    // Emit tick to update UI
+    let payload = serde_json::json!({
+        "seconds_left": s.seconds_left,
+        "total_seconds": s.phase_duration_secs,
+        "phase": format!("{:?}", s.phase),
+        "cycle": s.current_cycle,
+        "total_cycles": s.total_cycles,
+    });
+    app.emit("timer_tick", payload).ok();
+
+    Ok(())
 }
 
 #[tauri::command]

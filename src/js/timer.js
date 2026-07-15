@@ -1,6 +1,3 @@
-const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
-
 let timerState = {
     seconds_left: 0,
     total_seconds: 0,
@@ -9,19 +6,86 @@ let timerState = {
     total_cycles: 4,
 };
 
-const timerText = document.getElementById('timer-text');
-const phaseLabel = document.getElementById('phase-label');
-const progressFill = document.querySelector('.progress-ring-fill');
-const cycleDots = document.getElementById('cycle-dots');
-const profileBadge = document.getElementById('profile-badge');
-const labelInput = document.getElementById('label-input');
-const btnStart = document.getElementById('btn-start');
-const btnPause = document.getElementById('btn-pause');
-const btnSkip = document.getElementById('btn-skip');
-const btnStop = document.getElementById('btn-stop');
-
 const RING_CIRCUMFERENCE = 2 * Math.PI * 130;
 
+// --- Alert system: persistent sound + title flash until user returns ---
+let audioCtx = null;
+let alertIntervalId = null;
+let originalTitle = null;
+let titleFlashActive = false;
+let awaitingFocus = false;
+
+function playBellSound() {
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+    }
+
+    const now = audioCtx.currentTime;
+    // Pleasant 3-tone descending bell: A5, E5, A4
+    const frequencies = [880, 660, 440];
+    frequencies.forEach((freq, i) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const startTime = now + i * 0.15;
+        gain.gain.setValueAtTime(0, startTime);
+        gain.gain.linearRampToValueAtTime(0.3, startTime + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, startTime + 1.5);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(startTime);
+        osc.stop(startTime + 1.5);
+    });
+}
+
+function startAlertLoop() {
+    playBellSound();
+    alertIntervalId = setInterval(() => {
+        playBellSound();
+    }, 10000);
+
+    originalTitle = document.title;
+    titleFlashActive = true;
+    flashTitle();
+}
+
+function stopAlertLoop() {
+    if (alertIntervalId) {
+        clearInterval(alertIntervalId);
+        alertIntervalId = null;
+    }
+    if (originalTitle) {
+        document.title = originalTitle;
+        originalTitle = null;
+    }
+    titleFlashActive = false;
+}
+
+function flashTitle() {
+    if (!titleFlashActive) return;
+    if (document.title === originalTitle) {
+        document.title = '\u2668 Tiempo terminado! \u2668';
+    } else {
+        document.title = originalTitle;
+    }
+    setTimeout(flashTitle, 800);
+}
+
+// When window regains focus, acknowledge phase and start next
+function handleFocusReturn() {
+    if (!awaitingFocus) return;
+    awaitingFocus = false;
+    stopAlertLoop();
+    window.tauriInvoke('acknowledge_phase').then(() => {
+        setControlsState('running');
+    }).catch(e => console.error('[timer] acknowledge_phase failed:', e));
+}
+
+// --- Timer display ---
 function formatTime(seconds) {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
@@ -29,6 +93,11 @@ function formatTime(seconds) {
 }
 
 function updateTimerDisplay(payload) {
+    const timerText = document.getElementById('timer-text');
+    const phaseLabel = document.getElementById('phase-label');
+    const progressFill = document.querySelector('.progress-ring-fill');
+    const cycleDots = document.getElementById('cycle-dots');
+
     timerText.textContent = formatTime(payload.seconds_left);
     const progress = payload.total_seconds > 0 ? payload.seconds_left / payload.total_seconds : 0;
     const offset = RING_CIRCUMFERENCE * (1 - progress);
@@ -62,6 +131,11 @@ function updateTimerDisplay(payload) {
 }
 
 function setControlsState(state) {
+    const btnStart = document.getElementById('btn-start');
+    const btnPause = document.getElementById('btn-pause');
+    const btnSkip = document.getElementById('btn-skip');
+    const btnStop = document.getElementById('btn-stop');
+
     if (state === 'running') {
         btnStart.disabled = true;
         btnPause.disabled = false;
@@ -73,6 +147,11 @@ function setControlsState(state) {
         btnPause.disabled = true;
         btnSkip.disabled = false;
         btnStop.disabled = false;
+    } else if (state === 'awaiting') {
+        btnStart.disabled = true;
+        btnPause.disabled = true;
+        btnSkip.disabled = true;
+        btnStop.disabled = false;
     } else if (state === 'idle') {
         btnStart.disabled = false;
         btnStart.textContent = 'Iniciar';
@@ -82,60 +161,156 @@ function setControlsState(state) {
     }
 }
 
-btnStart.addEventListener('click', async () => {
-    const label = labelInput.value.trim() || null;
-    await invoke('start_timer', { label });
-    setControlsState('running');
-});
+document.addEventListener('DOMContentLoaded', () => {
+    const btnStart = document.getElementById('btn-start');
+    const btnPause = document.getElementById('btn-pause');
+    const btnSkip = document.getElementById('btn-skip');
+    const btnStop = document.getElementById('btn-stop');
+    const labelInput = document.getElementById('label-input');
+    const timerText = document.getElementById('timer-text');
+    const phaseLabel = document.getElementById('phase-label');
+    const progressFill = document.querySelector('.progress-ring-fill');
 
-btnPause.addEventListener('click', async () => {
-    await invoke('pause_timer');
-    setControlsState('paused');
-});
+    btnStart.addEventListener('click', async () => {
+        const label = labelInput.value.trim() || null;
+        try {
+            awaitingFocus = false;
+            stopAlertLoop();
+            await window.tauriInvoke('start_timer', { label });
+            setControlsState('running');
+            const state = await window.tauriInvoke('get_timer_state');
+            const phaseMap = {
+                'Working': 'Trabajo',
+                'ShortBreak': 'Descanso corto',
+                'LongBreak': 'Descanso largo',
+                'Idle': 'Listo',
+                'Paused': 'Pausado',
+            };
+            phaseLabel.textContent = phaseMap[state.phase] || state.phase;
+        } catch (e) {
+            console.error('[timer] start_timer failed:', e);
+            alert('Error al iniciar timer: ' + e);
+        }
+    });
 
-btnSkip.addEventListener('click', async () => {
-    await invoke('skip_phase');
-});
+    btnPause.addEventListener('click', async () => {
+        try {
+            await window.tauriInvoke('pause_timer');
+            setControlsState('paused');
+            phaseLabel.textContent = 'Pausado';
+        } catch (e) {
+            console.error('[timer] pause_timer failed:', e);
+        }
+    });
 
-btnStop.addEventListener('click', async () => {
-    await invoke('stop_timer');
-    setControlsState('idle');
-    timerText.textContent = '25:00';
-    phaseLabel.textContent = 'Listo';
-    progressFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
-});
+    btnSkip.addEventListener('click', async () => {
+        try {
+            awaitingFocus = false;
+            stopAlertLoop();
+            await window.tauriInvoke('skip_phase');
+            const state = await window.tauriInvoke('get_timer_state');
+            updateTimerDisplay({
+                seconds_left: state.seconds_left,
+                total_seconds: state.phase_duration_secs,
+                phase: state.phase,
+                cycle: state.current_cycle,
+                total_cycles: state.total_cycles,
+            });
+            setControlsState('running');
+        } catch (e) {
+            console.error('[timer] skip_phase failed:', e);
+        }
+    });
 
-listen('timer_tick', (event) => {
-    timerState = event.payload;
-    updateTimerDisplay(event.payload);
-});
+    btnStop.addEventListener('click', async () => {
+        try {
+            awaitingFocus = false;
+            stopAlertLoop();
+            await window.tauriInvoke('stop_timer');
+            setControlsState('idle');
+            timerText.textContent = '25:00';
+            phaseLabel.textContent = 'Listo';
+            progressFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
+        } catch (e) {
+            console.error('[timer] stop_timer failed:', e);
+        }
+    });
 
-listen('phase_change', (event) => {
-    console.log('Phase changed:', event.payload);
-});
+    // Listen for timer events
+    window.tauriListen('timer_tick', (event) => {
+        timerState = event.payload;
+        updateTimerDisplay(event.payload);
+    }).catch(e => console.error('[timer] listen timer_tick failed:', e));
 
-listen('cycle_complete', (event) => {
-    console.log(`Ciclo ${event.payload.cycle}/${event.payload.total_cycles} completado`);
-});
+    window.tauriListen('phase_change', async (event) => {
+        console.log('Phase changed:', event.payload);
+        const payload = event.payload;
+        try {
+            const state = await window.tauriInvoke('get_timer_state');
+            updateTimerDisplay({
+                seconds_left: state.seconds_left,
+                total_seconds: state.phase_duration_secs,
+                phase: state.phase,
+                cycle: state.current_cycle,
+                total_cycles: state.total_cycles,
+            });
+        } catch (e) {
+            console.error('[timer] phase_change state fetch failed:', e);
+        }
 
-listen('timer_finished', (event) => {
-    setControlsState('idle');
-    timerText.textContent = '25:00';
-    phaseLabel.textContent = 'Completado!';
-    progressFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
+        if (payload.awaiting_focus) {
+            awaitingFocus = true;
+            startAlertLoop();
+            setControlsState('awaiting');
+        }
+
+        if (payload.new_phase === 'Idle') {
+            setControlsState('idle');
+        }
+    }).catch(e => console.error('[timer] listen phase_change failed:', e));
+
+    window.tauriListen('cycle_complete', (event) => {
+        console.log(`Ciclo ${event.payload.cycle}/${event.payload.total_cycles} completado`);
+    }).catch(e => console.error('[timer] listen cycle_complete failed:', e));
+
+    window.tauriListen('timer_finished', (event) => {
+        awaitingFocus = false;
+        stopAlertLoop();
+        setControlsState('idle');
+        const completed = event.payload?.completed_cycles || 0;
+        timerText.textContent = '25:00';
+        phaseLabel.textContent = `Completado! ${completed} pomodoros`;
+        progressFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
+        loadActiveProfile();
+    }).catch(e => console.error('[timer] listen timer_finished failed:', e));
+
+    // Focus detection: when user returns to the app, acknowledge phase
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            handleFocusReturn();
+        }
+    });
+    window.addEventListener('focus', handleFocusReturn);
+
+    // Load active profile on startup
+    loadActiveProfile();
 });
 
 async function loadActiveProfile() {
-    const profile = await invoke('get_active_profile');
-    if (profile) {
-        profileBadge.textContent = profile.name;
-        timerText.textContent = formatTime(profile.work_minutes * 60);
-        timerState.total_seconds = profile.work_minutes * 60;
-        timerState.total_cycles = profile.cycles_until_long_break;
+    try {
+        const profile = await window.tauriInvoke('get_active_profile');
+        if (profile) {
+            const profileBadge = document.getElementById('profile-badge');
+            const timerText = document.getElementById('timer-text');
+            profileBadge.textContent = profile.name;
+            timerText.textContent = formatTime(profile.work_minutes * 60);
+            timerState.total_seconds = profile.work_minutes * 60;
+            timerState.total_cycles = profile.cycles_until_long_break;
+        }
+    } catch (e) {
+        console.error('[timer] loadActiveProfile failed:', e);
     }
 }
-
-document.addEventListener('DOMContentLoaded', loadActiveProfile);
 
 window.timerState = timerState;
 window.loadActiveProfile = loadActiveProfile;

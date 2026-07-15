@@ -1,6 +1,3 @@
-const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
-
 document.addEventListener('DOMContentLoaded', () => {
     const tabs = document.querySelectorAll('.tab');
     const views = document.querySelectorAll('.view');
@@ -28,13 +25,13 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.classList.toggle('light');
         const isLight = document.body.classList.contains('light');
         themeToggle.textContent = isLight ? '🌙' : '☀️';
-        invoke('update_setting', { key: 'theme', value: isLight ? 'light' : 'dark' });
+        window.tauriInvoke('update_setting', { key: 'theme', value: isLight ? 'light' : 'dark' });
     });
 
-    invoke('get_settings').then(settings => {
+    window.tauriInvoke('get_settings').then(settings => {
         if (settings.theme === 'light') {
             document.body.classList.add('light');
             themeToggle.textContent = '🌙';
         }
-    });
+    }).catch(e => console.error('[app] get_settings failed:', e));
 });

@@ -28,8 +28,11 @@ pub fn run() {
             // Start timer thread
             timer::start_timer_thread(app.handle().clone(), timer_state);
 
-            // Initialize tray
-            tray::create_tray(app)?;
+            // Initialize tray (skip on systems without tray support)
+            let _ = tray::create_tray(app).map_err(|e| {
+                eprintln!("[tray] Failed to create tray: {}", e);
+                e
+            });
 
             Ok(())
         })
@@ -45,6 +48,7 @@ pub fn run() {
             commands::skip_phase,
             commands::stop_timer,
             commands::get_timer_state,
+            commands::acknowledge_phase,
             commands::get_profiles,
             commands::save_profile,
             commands::delete_profile,
@@ -59,5 +63,8 @@ pub fn run() {
             commands::test_discord_dnd,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .unwrap_or_else(|e| {
+            eprintln!("[fatal] Tauri run failed: {:?}", e);
+            std::process::exit(1);
+        });
 }

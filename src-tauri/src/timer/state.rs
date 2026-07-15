@@ -25,6 +25,7 @@ pub struct TimerState {
     pub long_break_secs: u64,
     pub label: Option<String>,
     pub profile_name: Option<String>,
+    pub awaiting_focus: bool,
 }
 
 impl Default for TimerState {
@@ -42,6 +43,7 @@ impl Default for TimerState {
             long_break_secs: 15 * 60,
             label: None,
             profile_name: None,
+            awaiting_focus: false,
         }
     }
 }

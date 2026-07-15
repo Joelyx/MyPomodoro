@@ -2,7 +2,7 @@ pub mod state;
 
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use state::{TimerState, Phase};
 
@@ -63,11 +63,22 @@ fn handle_phase_complete(app: &AppHandle, state: &mut TimerState) {
     let next_phase = state.next_phase();
     state.phase = next_phase.clone();
     state.phase_duration_secs = state.get_phase_duration(&next_phase);
-    state.start_instant = Some(Instant::now());
     state.seconds_left = state.phase_duration_secs as i64;
 
     if prev_phase == Phase::Working {
         state.current_cycle += 1;
+    }
+
+    // Don't auto-start next phase — wait for user to focus the window
+    // (unless timer is fully complete)
+    if next_phase == Phase::Idle {
+        state.is_running = false;
+        state.start_instant = None;
+        state.awaiting_focus = false;
+    } else {
+        state.is_running = false;
+        state.start_instant = None;
+        state.awaiting_focus = true;
     }
 
     // Send notification + sound
@@ -75,11 +86,11 @@ fn handle_phase_complete(app: &AppHandle, state: &mut TimerState) {
     let notif_enabled = get_setting_bool(app, "notifications_enabled");
 
     let (title, body) = match (&prev_phase, &next_phase) {
-        (Phase::Working, Phase::ShortBreak) => ("Trabajo terminado", "Descanso corto"),
-        (Phase::Working, Phase::LongBreak) => ("Trabajo terminado", "Descanso largo"),
-        (Phase::ShortBreak, Phase::Working) => ("Descanso terminado", "A trabajar!"),
-        (Phase::LongBreak, Phase::Working) => ("Descanso terminado", "A trabajar!"),
-        _ => ("Fase cambiada", ""),
+        (Phase::Working, Phase::ShortBreak) => ("Trabajo terminado", "Descanso corto - vuelve a la app para empezar"),
+        (Phase::Working, Phase::LongBreak) => ("Trabajo terminado", "Descanso largo - vuelve a la app para empezar"),
+        (Phase::ShortBreak, Phase::Working) => ("Descanso terminado", "A trabajar! - vuelve a la app para empezar"),
+        (Phase::LongBreak, Phase::Working) => ("Descanso terminado", "A trabajar! - vuelve a la app para empezar"),
+        _ => ("Fase cambiada", "Vuelve a la app para continuar"),
     };
 
     if notif_enabled {
@@ -101,6 +112,7 @@ fn handle_phase_complete(app: &AppHandle, state: &mut TimerState) {
         "previous_phase": format!("{:?}", prev_phase),
         "cycle": state.current_cycle,
         "total_cycles": state.total_cycles,
+        "awaiting_focus": state.awaiting_focus,
     });
     app.emit("phase_change", phase_payload).ok();
 
@@ -111,7 +123,7 @@ fn handle_phase_complete(app: &AppHandle, state: &mut TimerState) {
         })).ok();
     }
 
-    if state.current_cycle > state.total_cycles && next_phase == Phase::Idle {
+    if state.current_cycle >= state.total_cycles && next_phase == Phase::Idle {
         state.is_running = false;
         app.emit("timer_finished", serde_json::json!({
             "completed_cycles": state.current_cycle - 1,
